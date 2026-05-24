@@ -11,10 +11,24 @@ import com.github.xandergos.terraindiffusionmc.biome.BiomePalette;
  */
 public final class TerrainDiffusionCaveRules {
     private static final int SURFACE_MARGIN = 10;
-    private static final int CAVE_BIOME_MAX_Y = 192;
+    private static final int CAVE_BIOME_MAX_Y = 320;
     private static final int DEEP_DARK_MAX_Y = -28;
 
     private TerrainDiffusionCaveRules() {}
+
+    public static boolean hasLushCaveBelow(short surfaceBiome, int x, int z, int surfaceY) {
+        // Sample several depths instead of a single fixed Y. Terrain Diffusion can scale
+        // mountains much higher than vanilla terrain, so the lush cave layer can sit above
+        // or below the usual vanilla search band depending on local height.
+        int[] depths = new int[] { 18, 32, 52, 76, 112, 156 };
+        for (int depth : depths) {
+            int y = surfaceY - depth;
+            if (selectCaveBiome(surfaceBiome, x, y, z, surfaceY) == BiomePalette.LUSH_CAVES) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static short selectCaveBiome(short surfaceBiome, int x, int y, int z, int surfaceY) {
         int depth = surfaceY - y;
@@ -39,7 +53,7 @@ public final class TerrainDiffusionCaveRules {
         // discoverable under humid/vegetated terrain while keeping dry, frozen and stony regions
         // mostly dripstone. Neutral terrain gets occasional lush patches so plains do not become
         // nothing but dripstone.
-        if (y >= -48 && y <= 80) {
+        if (y >= -48 && y <= CAVE_BIOME_MAX_Y) {
             double lushThreshold = 0.63;
             if (isLushSurface(surfaceBiome)) {
                 lushThreshold = 0.46;
@@ -57,6 +71,12 @@ public final class TerrainDiffusionCaveRules {
             }
             if (surfaceY > 96 && !isDrySurface(surfaceBiome) && !isFrozenSurface(surfaceBiome)) {
                 lushThreshold -= 0.04;
+            }
+            if (y > 160) {
+                // Tall Terrain Diffusion worlds can put real cave interiors far above vanilla's
+                // usual cave-biome ceiling. Keep those interiors in the cave-biome family instead
+                // of leaking snowy_plains/snowy_slopes/frozen_peaks back into them.
+                lushThreshold += 0.06;
             }
 
             if (cavePatch > lushThreshold) {

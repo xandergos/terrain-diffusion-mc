@@ -1,87 +1,199 @@
 {
   "type": "minecraft:range_choice",
   "input": {
-    "type": "terrain-diffusion-mc:terrain_diffusion",
-    "gradient": true
+    "type": "minecraft:y_clamped_gradient",
+    "from_y": -64,
+    "to_y": -59,
+    "from_value": 0.0,
+    "to_value": 1.0
   },
   "min_inclusive": -1000000.0,
-  "max_exclusive": 0.95,
-  "when_in_range": {
-    "type": "terrain-diffusion-mc:terrain_diffusion",
-    "gradient": true
-  },
+  "max_exclusive": 0.999999,
+  "when_in_range": 1.0,
   "when_out_of_range": {
-    "type": "minecraft:min",
-    "argument1": {
-      "type": "minecraft:max",
-      "argument1": {
+    "type": "minecraft:range_choice",
+    "input": {
+      "type": "minecraft:y_clamped_gradient",
+      "from_y": 192,
+      "to_y": 224,
+      "from_value": 0.0,
+      "to_value": 1.0
+    },
+    "min_inclusive": -1000000.0,
+    "max_exclusive": 0.75,
+    "when_in_range": {
+      "type": "minecraft:range_choice",
+      "input": {
+        "type": "terrain-diffusion-mc:terrain_diffusion",
+        "gradient": true
+      },
+      "min_inclusive": -1000000.0,
+      "max_exclusive": 0.95,
+      "when_in_range": {
+        "type": "terrain-diffusion-mc:terrain_diffusion",
+        "gradient": true
+      },
+      "when_out_of_range": {
         "type": "minecraft:min",
         "argument1": {
-          "type": "minecraft:add",
+          "type": "minecraft:max",
           "argument1": {
-            "type": "minecraft:mul",
-            "argument1": 4.0,
-            "argument2": {
-              "type": "minecraft:square",
-              "argument": {
-                "type": "minecraft:noise",
-                "noise": "minecraft:cave_layer",
-                "xz_scale": 1.0,
-                "y_scale": 8.0
-              }
-            }
-          },
-          "argument2": {
-            "type": "minecraft:add",
+            "type": "minecraft:min",
             "argument1": {
-              "type": "minecraft:clamp",
-              "input": {
-                "type": "minecraft:add",
-                "argument1": 0.27,
+              "type": "minecraft:add",
+              "argument1": {
+                "type": "minecraft:mul",
+                "argument1": 4.0,
                 "argument2": {
-                  "type": "minecraft:noise",
-                  "noise": "minecraft:cave_cheese",
-                  "xz_scale": 1.0,
-                  "y_scale": 0.6666666666666666
-                }
-              },
-              "min": -1.0,
-              "max": 1.0
-            },
-            "argument2": {
-              "type": "minecraft:clamp",
-              "input": {
-                "type": "minecraft:add",
-                "argument1": 1.5,
-                "argument2": {
-                  "type": "minecraft:mul",
-                  "argument1": -0.64,
-                  "argument2": {
-                    "type": "terrain-diffusion-mc:terrain_diffusion",
-                    "gradient": true
+                  "type": "minecraft:square",
+                  "argument": {
+                    "type": "minecraft:noise",
+                    "noise": "minecraft:cave_layer",
+                    "xz_scale": 1.0,
+                    "y_scale": 8.0
                   }
                 }
               },
-              "min": 0.0,
-              "max": 0.5
+              "argument2": {
+                "type": "minecraft:add",
+                "argument1": {
+                  "type": "minecraft:clamp",
+                  "input": {
+                    "type": "minecraft:add",
+                    "argument1": 0.27,
+                    "argument2": {
+                      "type": "minecraft:noise",
+                      "noise": "minecraft:cave_cheese",
+                      "xz_scale": 1.0,
+                      "y_scale": 0.6666666666666666
+                    }
+                  },
+                  "min": -1.0,
+                  "max": 1.0
+                },
+                "argument2": {
+                  "type": "minecraft:clamp",
+                  "input": {
+                    "type": "minecraft:add",
+                    "argument1": 1.5,
+                    "argument2": {
+                      "type": "minecraft:mul",
+                      "argument1": -0.64,
+                      "argument2": {
+                        "type": "terrain-diffusion-mc:terrain_diffusion",
+                        "gradient": true
+                      }
+                    }
+                  },
+                  "min": 0.0,
+                  "max": 0.5
+                }
+              }
+            },
+            "argument2": {
+              "type": "minecraft:add",
+              "argument1": "minecraft:overworld/caves/spaghetti_2d",
+              "argument2": "minecraft:overworld/caves/spaghetti_roughness_function"
             }
+          },
+          "argument2": {
+            "type": "minecraft:range_choice",
+            "input": "minecraft:overworld/caves/pillars",
+            "min_inclusive": -1000000.0,
+            "max_exclusive": 0.03,
+            "when_in_range": -1000000.0,
+            "when_out_of_range": "minecraft:overworld/caves/pillars"
           }
         },
-        "argument2": {
-          "type": "minecraft:add",
-          "argument1": "minecraft:overworld/caves/spaghetti_2d",
-          "argument2": "minecraft:overworld/caves/spaghetti_roughness_function"
-        }
-      },
-      "argument2": {
-        "type": "minecraft:range_choice",
-        "input": "minecraft:overworld/caves/pillars",
-        "min_inclusive": -1000000.0,
-        "max_exclusive": 0.03,
-        "when_in_range": -1000000.0,
-        "when_out_of_range": "minecraft:overworld/caves/pillars"
+        "argument2": "minecraft:overworld/caves/noodle"
       }
     },
-    "argument2": "minecraft:overworld/caves/noodle"
+    "when_out_of_range": {
+      "type": "minecraft:range_choice",
+      "input": {
+        "type": "terrain-diffusion-mc:terrain_diffusion",
+        "gradient": true
+      },
+      "min_inclusive": -1000000.0,
+      "max_exclusive": 0.8,
+      "when_in_range": {
+        "type": "terrain-diffusion-mc:terrain_diffusion",
+        "gradient": true
+      },
+      "when_out_of_range": {
+        "type": "minecraft:min",
+        "argument1": {
+          "type": "minecraft:max",
+          "argument1": {
+            "type": "minecraft:min",
+            "argument1": {
+              "type": "minecraft:add",
+              "argument1": {
+                "type": "minecraft:mul",
+                "argument1": 4.0,
+                "argument2": {
+                  "type": "minecraft:square",
+                  "argument": {
+                    "type": "minecraft:noise",
+                    "noise": "minecraft:cave_layer",
+                    "xz_scale": 1.0,
+                    "y_scale": 8.0
+                  }
+                }
+              },
+              "argument2": {
+                "type": "minecraft:add",
+                "argument1": {
+                  "type": "minecraft:clamp",
+                  "input": {
+                    "type": "minecraft:add",
+                    "argument1": 0.17,
+                    "argument2": {
+                      "type": "minecraft:noise",
+                      "noise": "minecraft:cave_cheese",
+                      "xz_scale": 1.0,
+                      "y_scale": 0.6666666666666666
+                    }
+                  },
+                  "min": -1.0,
+                  "max": 1.0
+                },
+                "argument2": {
+                  "type": "minecraft:clamp",
+                  "input": {
+                    "type": "minecraft:add",
+                    "argument1": 1.5,
+                    "argument2": {
+                      "type": "minecraft:mul",
+                      "argument1": -0.64,
+                      "argument2": {
+                        "type": "terrain-diffusion-mc:terrain_diffusion",
+                        "gradient": true
+                      }
+                    }
+                  },
+                  "min": 0.0,
+                  "max": 0.5
+                }
+              }
+            },
+            "argument2": {
+              "type": "minecraft:add",
+              "argument1": "minecraft:overworld/caves/spaghetti_2d",
+              "argument2": "minecraft:overworld/caves/spaghetti_roughness_function"
+            }
+          },
+          "argument2": {
+            "type": "minecraft:range_choice",
+            "input": "minecraft:overworld/caves/pillars",
+            "min_inclusive": -1000000.0,
+            "max_exclusive": 0.03,
+            "when_in_range": -1000000.0,
+            "when_out_of_range": "minecraft:overworld/caves/pillars"
+          }
+        },
+        "argument2": "minecraft:overworld/caves/noodle"
+      }
+    }
   }
 }
