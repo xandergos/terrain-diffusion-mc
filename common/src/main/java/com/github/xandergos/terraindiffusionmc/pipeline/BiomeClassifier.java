@@ -258,10 +258,12 @@ public final class BiomeClassifier {
                         if (coldElevatedIceSpikesDesert) {
                             float iceShare = 0.18f + 0.30f * clamp01((altM - 1500f) / 1400f) + 0.20f * clamp01((0.22f - treeMoisture) / 0.22f);
                             biome = mix(SNOWY_PLAINS, ICE_SPIKES, iceShare, finePattern);
-                        } else if (barren || veryDry) {
-                            biome = MEADOW;
-                        } else if (dry || semiDry || alpinePressure > 0.35f) {
-                            biome = MEADOW;
+                        } else if (badlandsClimate) {
+                            biome = chooseMesaBiome(altM, slope, treeMoisture, precip, seasonalPrecip, edgePattern);
+                        } else if ((warm || hot) && (veryDry || dry || semiDry)) {
+                            biome = highland ? SAVANNA_PLATEAU : mix(DESERT, SAVANNA, 0.18f, finePattern);
+                        } else if ((cool || cold) && (dry || semiDry) && treeMoisture < 0.38f) {
+                            biome = hasSnow ? SNOWY_PLAINS : PLAINS;
                         } else {
                             biome = MEADOW;
                         }
@@ -310,12 +312,13 @@ public final class BiomeClassifier {
                                 biome = mix(BADLANDS, SAVANNA, savannaShare, edgePattern);
                             }
                         } else if (barren && !lowland && (cold || cool || temperate)) {
-                            biome = MEADOW;
+                            biome = (hasSnow || temp < 2f) ? SNOWY_PLAINS : PLAINS;
                         } else if (dry) {
                             if (warm || hot) biome = mix(DESERT, SAVANNA, 0.22f * clamp01((treeMoisture - 0.16f) / 0.22f), edgePattern);
-                            else if (cool || cold || highland || alpinePressure > 0.25f) biome = MEADOW;
-                            else biome = mix(PLAINS, SAVANNA, 0.08f, edgePattern);
-                        } else if (cool && moist && upland && stablePrecip) {
+                            else if ((cool || cold || highland || alpinePressure > 0.25f) && precip > 430f && treeMoisture > 0.32f) biome = MEADOW;
+                            else if (hasSnow || (cold && highland)) biome = SNOWY_PLAINS;
+                            else biome = PLAINS;
+                        } else if (cool && moist && upland && stablePrecip && precip > 650f) {
                             biome = MEADOW;
                         } else {
                             short openBase = stablePrecip && temperate ? SUNFLOWER_PLAINS : PLAINS;
@@ -340,8 +343,10 @@ public final class BiomeClassifier {
                             else biome = mix(PLAINS, FOREST, 0.20f + 0.55f * forestShare, edgePattern);
                         } else if (cool || cold) {
                             if (moist && stablePrecip && upland && cool) biome = CHERRY_GROVE;
-                            else if (dry || alpinePressure > 0.45f) biome = mix(MEADOW, TAIGA, clamp01((treeMoisture - 0.28f) / 0.50f), edgePattern);
-                            else biome = mix(PLAINS, TAIGA, clamp01((effTreeMoisture - 0.20f) / 0.45f), edgePattern);
+                            else if (dry || alpinePressure > 0.45f) {
+                                short openCool = (hasSnow || temp < 2f || (highland && temp < 5f)) ? SNOWY_PLAINS : PLAINS;
+                                biome = mix(openCool, TAIGA, clamp01((treeMoisture - 0.30f) / 0.48f), edgePattern);
+                            } else biome = mix(PLAINS, TAIGA, clamp01((effTreeMoisture - 0.20f) / 0.45f), edgePattern);
                         } else {
                             biome = TAIGA;
                         }
@@ -393,10 +398,45 @@ public final class BiomeClassifier {
                     }
                 }
 
+                biome = adjustColdHighlandBiome(biome, altM, temp, precip, slope, hasSnow, alpinePressure);
+
                 out[idx] = biome;
             }
         }
         return out;
+    }
+
+
+    private static short adjustColdHighlandBiome(short biome, float altM, float temp, float precip,
+                                                 float slope, boolean hasSnow, float alpinePressure) {
+        // High open areas near cold climates should not stay as ordinary plains. This is a final
+        // safety pass, not a fallback: it only upgrades already-selected open/forest biomes when
+        // altitude and local lapse-rate make the biome visibly alpine/cold.
+        boolean coldHighland = temp < 6.5f && precip > 90f
+                && (altM > 900f || alpinePressure > 0.35f || hasSnow);
+        if (!coldHighland) {
+            return biome;
+        }
+
+        if (biome == PLAINS || biome == SUNFLOWER_PLAINS || biome == MEADOW) {
+            return (slope > 0.72f && altM > 1300f) ? SNOWY_SLOPES : SNOWY_PLAINS;
+        }
+
+        if (biome == FOREST || biome == BIRCH_FOREST || biome == FLOWER_FOREST
+                || biome == OLD_GROWTH_BIRCH_FOREST) {
+            return temp < 4.5f || altM > 1250f ? SNOWY_TAIGA : TAIGA;
+        }
+
+        if ((biome == TAIGA || biome == OLD_GROWTH_PINE_TAIGA || biome == OLD_GROWTH_SPRUCE_TAIGA)
+                && (temp < 2.5f || altM > 1250f || hasSnow)) {
+            return SNOWY_TAIGA;
+        }
+
+        if (biome == SAVANNA || biome == SAVANNA_PLATEAU) {
+            return SNOWY_PLAINS;
+        }
+
+        return biome;
     }
 
     private static short chooseColdElevatedPeak(float altM, float temp, float slope,

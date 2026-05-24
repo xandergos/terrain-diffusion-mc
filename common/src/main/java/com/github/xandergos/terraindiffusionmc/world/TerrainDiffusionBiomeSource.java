@@ -31,10 +31,6 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                     RegistryOps.retrieveGetter(Registries.BIOME)
             ).apply(instance, instance.stable(TerrainDiffusionBiomeSource::new)));
 
-    private static final int CAVE_SURFACE_MARGIN = 18;
-    private static final int CAVE_MAX_Y = 56;
-    private static final int DEEP_DARK_MAX_Y = -24;
-
     private HolderGetter<Biome> biomeLookup;
     private Map<Short, Holder<Biome>> biomeIdMap = null;
 
@@ -88,7 +84,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
 
             if (data.heightmap != null) {
                 int surfaceY = HeightConverter.convertToMinecraftHeight(data.heightmap[localZ][localX]);
-                short undergroundBiome = selectUndergroundBiome(surfaceBiome, blockX, blockY, blockZ, surfaceY);
+                short undergroundBiome = TerrainDiffusionCaveRules.selectCaveBiome(surfaceBiome, blockX, blockY, blockZ, surfaceY);
                 Holder<Biome> undergroundEntry = biomeIdMap.get(undergroundBiome);
                 if (undergroundEntry != null) return undergroundEntry;
             }
@@ -98,113 +94,6 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         }
 
         return defaultEntry;
-    }
-
-    private static short selectUndergroundBiome(short surfaceBiome, int blockX, int blockY, int blockZ, int surfaceY) {
-        int depth = surfaceY - blockY;
-        if (depth < CAVE_SURFACE_MARGIN || blockY > CAVE_MAX_Y || blockY < -64) {
-            return surfaceBiome;
-        }
-
-        float broad = valueNoise01(blockX, blockZ, 112, 0x5EED_CA7E);
-        float medium = valueNoise01(blockX, blockZ, 48, 0x51A7_EC0D);
-        float fine = valueNoise01(blockX, blockZ, 22, 0x0D15_EA5E);
-        float cavePatch = 0.55f * broad + 0.30f * medium + 0.15f * fine;
-
-        if (blockY <= DEEP_DARK_MAX_Y && depth > 42) {
-            float deepPatch = 0.70f * valueNoise01(blockX, blockZ, 140, 0xD33B_DA2C)
-                    + 0.30f * valueNoise01(blockX, blockZ, 52, 0xA11C_0DE5);
-            if (deepPatch > 0.76f) {
-                return BiomePalette.DEEP_DARK;
-            }
-        }
-
-        if (blockY >= -24 && blockY <= 48) {
-            float lushScore = cavePatch
-                    + (isLushSurface(surfaceBiome) ? 0.22f : 0f)
-                    - (isDrySurface(surfaceBiome) ? 0.18f : 0f)
-                    + (surfaceY > 95 ? 0.05f : 0f);
-            if (lushScore > 0.78f) {
-                return BiomePalette.LUSH_CAVES;
-            }
-        }
-
-        if (blockY >= -54 && blockY <= 52) {
-            float dripstoneScore = (1.0f - cavePatch)
-                    + (isDrySurface(surfaceBiome) ? 0.25f : 0f)
-                    + (isStonySurface(surfaceBiome) ? 0.12f : 0f)
-                    - (isLushSurface(surfaceBiome) ? 0.12f : 0f);
-            if (dripstoneScore > 0.82f) {
-                return BiomePalette.DRIPSTONE_CAVES;
-            }
-        }
-
-        return surfaceBiome;
-    }
-
-    private static boolean isLushSurface(short biome) {
-        return biome == BiomePalette.JUNGLE
-                || biome == BiomePalette.SPARSE_JUNGLE
-                || biome == BiomePalette.BAMBOO_JUNGLE
-                || biome == BiomePalette.SWAMP
-                || biome == BiomePalette.MANGROVE_SWAMP
-                || biome == BiomePalette.DARK_FOREST
-                || biome == BiomePalette.FLOWER_FOREST
-                || biome == BiomePalette.CHERRY_GROVE
-                || biome == BiomePalette.OLD_GROWTH_BIRCH_FOREST;
-    }
-
-    private static boolean isDrySurface(short biome) {
-        return biome == BiomePalette.DESERT
-                || biome == BiomePalette.SAVANNA
-                || biome == BiomePalette.SAVANNA_PLATEAU
-                || biome == BiomePalette.WINDSWEPT_SAVANNA
-                || biome == BiomePalette.BADLANDS
-                || biome == BiomePalette.ERODED_BADLANDS
-                || biome == BiomePalette.WOODED_BADLANDS;
-    }
-
-    private static boolean isStonySurface(short biome) {
-        return biome == BiomePalette.STONY_PEAKS
-                || biome == BiomePalette.WINDSWEPT_HILLS
-                || biome == BiomePalette.WINDSWEPT_GRAVELLY_HILLS
-                || biome == BiomePalette.JAGGED_PEAKS;
-    }
-
-    private static float valueNoise01(int blockX, int blockZ, int scale, int salt) {
-        int x0 = Math.floorDiv(blockX, scale);
-        int z0 = Math.floorDiv(blockZ, scale);
-        float fx = Math.floorMod(blockX, scale) / (float) scale;
-        float fz = Math.floorMod(blockZ, scale) / (float) scale;
-        float sx = smoothstep(fx);
-        float sz = smoothstep(fz);
-
-        float a = hash01(x0,     z0,     salt);
-        float b = hash01(x0 + 1, z0,     salt);
-        float c = hash01(x0,     z0 + 1, salt);
-        float d = hash01(x0 + 1, z0 + 1, salt);
-        float ab = lerp(a, b, sx);
-        float cd = lerp(c, d, sx);
-        return lerp(ab, cd, sz);
-    }
-
-    private static float hash01(int x, int z, int salt) {
-        int h = salt;
-        h ^= x * 0x632BE5AB;
-        h = Integer.rotateLeft(h, 13);
-        h ^= z * 0x85157AF5;
-        h ^= h >>> 16;
-        h *= 0x7FEB352D;
-        h ^= h >>> 15;
-        return (h & 0x00FFFFFF) / (float) 0x01000000;
-    }
-
-    private static float smoothstep(float t) {
-        return t * t * (3f - 2f * t);
-    }
-
-    private static float lerp(float a, float b, float t) {
-        return a + (b - a) * t;
     }
 
     @Override

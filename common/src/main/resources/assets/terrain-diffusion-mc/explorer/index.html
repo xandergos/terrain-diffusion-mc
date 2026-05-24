@@ -342,6 +342,36 @@
     box-shadow: 0 0 0 1px rgba(249,115,22,0.3);
     pointer-events: none;
     display: none;
+    z-index: 4;
+  }
+
+  .you-marker {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #ef4444;
+    box-shadow: 0 0 0 2px rgba(239,68,68,0.35), 0 2px 10px rgba(0,0,0,0.65);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: none;
+    z-index: 5;
+  }
+
+  .you-marker span {
+    position: absolute;
+    left: 14px;
+    top: -5px;
+    white-space: nowrap;
+    background: rgba(10, 12, 22, 0.92);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px 6px;
+    color: #fff;
+    font-size: 11px;
+    font-family: monospace;
+    text-transform: lowercase;
   }
 
   .btn-up    { grid-column: 2; grid-row: 1; }
@@ -570,6 +600,7 @@
         <div class="map-container" id="coarse-container">
           <img id="coarse-img" class="map-img" alt="coarse map">
           <div class="tile-marker" id="tile-marker"></div>
+          <div class="you-marker" id="coarse-you-marker"><span>you are here</span></div>
           <div class="spinner" id="coarse-spinner"></div>
           <div class="map-placeholder" id="coarse-placeholder">Loading…</div>
         </div>
@@ -593,6 +624,7 @@
         <button class="pan-btn btn-left"  id="detail-left">←</button>
         <div class="map-container" id="detail-container">
           <img id="detail-img" class="map-img" alt="detail map" style="display:none">
+          <div class="you-marker" id="detail-you-marker"><span>you are here</span></div>
           <div class="spinner" id="detail-spinner"></div>
           <div class="map-placeholder" id="detail-placeholder">Click coarse map to generate</div>
         </div>
@@ -705,6 +737,7 @@
     detailPanI: 0,
     detailPanJ: 0,
     detailMode: 'relief',
+    playerMarker: null,
   };
 
   // ── DOM refs ──
@@ -723,7 +756,9 @@
   const coarseInfo      = document.getElementById('coarse-info');
   const coarseZoomLabel = document.getElementById('coarse-zoom-label');
   const tileMarker      = document.getElementById('tile-marker');
+  const coarseYouMarker = document.getElementById('coarse-you-marker');
   const detailImg       = document.getElementById('detail-img');
+  const detailYouMarker = document.getElementById('detail-you-marker');
   const detailSpinner   = document.getElementById('detail-spinner');
   const detailPlaceholder = document.getElementById('detail-placeholder');
   const detailInfo      = document.getElementById('detail-info');
@@ -919,6 +954,8 @@
     detailPlaceholder.style.display = 'none';
     detailImg.src = detailUrl();
     detailInfo.textContent = `ci=${state.detailCI}, cj=${state.detailCJ} | pan=(${state.detailPanI},${state.detailPanJ})`;
+    updateTileMarker();
+    updateYouMarkers();
   }
 
   async function loadDetailRaw() {
@@ -950,6 +987,7 @@
     const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
     coarseInfo.textContent = `ci=[${oi-w}…${oi+w}], cj=[${oj-w}…${oj+w}]`;
     updateTileMarker();
+    updateYouMarkers();
     loadCoarseData();
   };
   coarseImg.onerror = () => {
@@ -960,6 +998,7 @@
   detailImg.onload = () => {
     detailImg.classList.remove('loading');
     detailSpinner.classList.remove('active');
+    updateYouMarkers();
     loadDetailRaw();
   };
   detailImg.onerror = () => {
@@ -968,18 +1007,68 @@
     statusBar.textContent = 'Error loading detail map';
   };
 
-  // ── Tile marker ──
+  // ── Viewport + player markers ──
   function updateTileMarker() {
     if (state.detailCI === null) { tileMarker.style.display = 'none'; return; }
-    const { detailCI: dci, detailCJ: dcj, coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
+    const { detailCI: dci, detailCJ: dcj, detailPanI: pi, detailPanJ: pj,
+            coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
     const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
-    if (dci < ci0 || dci >= ci1 || dcj < cj0 || dcj >= cj1) { tileMarker.style.display = 'none'; return; }
+    const centerI = dci * 256 + pi;
+    const centerJ = dcj * 256 + pj;
+    const viewI0 = (centerI - DETAIL_SIZE / 2) / 256;
+    const viewI1 = (centerI + DETAIL_SIZE / 2) / 256;
+    const viewJ0 = (centerJ - DETAIL_SIZE / 2) / 256;
+    const viewJ1 = (centerJ + DETAIL_SIZE / 2) / 256;
+    const clipI0 = Math.max(ci0, viewI0), clipI1 = Math.min(ci1, viewI1);
+    const clipJ0 = Math.max(cj0, viewJ0), clipJ1 = Math.min(cj1, viewJ1);
+    if (clipI1 <= clipI0 || clipJ1 <= clipJ0) { tileMarker.style.display = 'none'; return; }
     const tI = ci1 - ci0, tJ = cj1 - cj0;
-    tileMarker.style.left   = ((dcj - cj0) / tJ * 100) + '%';
-    tileMarker.style.top    = ((dci - ci0) / tI * 100) + '%';
-    tileMarker.style.width  = (1 / tJ * 100) + '%';
-    tileMarker.style.height = (1 / tI * 100) + '%';
+    tileMarker.style.left   = ((clipJ0 - cj0) / tJ * 100) + '%';
+    tileMarker.style.top    = ((clipI0 - ci0) / tI * 100) + '%';
+    tileMarker.style.width  = ((clipJ1 - clipJ0) / tJ * 100) + '%';
+    tileMarker.style.height = ((clipI1 - clipI0) / tI * 100) + '%';
     tileMarker.style.display = 'block';
+  }
+
+  function placeMarker(marker, leftPct, topPct) {
+    if (leftPct < 0 || leftPct > 100 || topPct < 0 || topPct > 100) {
+      marker.style.display = 'none';
+      return;
+    }
+    marker.style.left = leftPct + '%';
+    marker.style.top = topPct + '%';
+    marker.style.display = 'block';
+  }
+
+  function updateYouMarkers() {
+    const player = state.playerMarker;
+    if (!player) {
+      coarseYouMarker.style.display = 'none';
+      detailYouMarker.style.display = 'none';
+      return;
+    }
+
+    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
+    const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
+    placeMarker(
+      coarseYouMarker,
+      (player.coarse_j - cj0) / (cj1 - cj0) * 100,
+      (player.coarse_i - ci0) / (ci1 - ci0) * 100
+    );
+
+    if (state.detailCI === null) {
+      detailYouMarker.style.display = 'none';
+      return;
+    }
+    const centerI = state.detailCI * 256 + state.detailPanI;
+    const centerJ = state.detailCJ * 256 + state.detailPanJ;
+    const i0 = centerI - DETAIL_SIZE / 2;
+    const j0 = centerJ - DETAIL_SIZE / 2;
+    placeMarker(
+      detailYouMarker,
+      (player.native_j - j0) / DETAIL_SIZE * 100,
+      (player.native_i - i0) / DETAIL_SIZE * 100
+    );
   }
 
   // ── Tooltip helpers ──
@@ -1119,6 +1208,7 @@
     detailPlaceholder.style.display = '';
     detailInfo.textContent = 'click coarse map to load';
     tileMarker.style.display = 'none';
+    detailYouMarker.style.display = 'none';
   }
 
   // ── Filter toggle ──
@@ -1178,12 +1268,24 @@
       state.nativeResolution = data.native_resolution ?? state.nativeResolution;
       // Scale is fixed to the mod's configured value (blocks per native pixel)
       state.coordScale = data.scale || 1;
+      state.playerMarker = data.player_marker || null;
+      if (state.playerMarker) {
+        state.coarseOffsetI = Math.round(state.playerMarker.coarse_i);
+        state.coarseOffsetJ = Math.round(state.playerMarker.coarse_j);
+        state.detailCI = Math.round(state.playerMarker.coarse_i);
+        state.detailCJ = Math.round(state.playerMarker.coarse_j);
+        state.detailPanI = Math.round(state.playerMarker.native_i - state.detailCI * 256);
+        state.detailPanJ = Math.round(state.playerMarker.native_j - state.detailCJ * 256);
+      }
       seedDisplay.textContent = data.seed;
       buildChannelButtons(data.channels);
       updateCoordScale();
       updateCoarseZoomLabel();
-      statusBar.textContent = `Connected — seed ${data.seed} | scale ${data.scale}×`;
+      statusBar.textContent = state.playerMarker
+        ? `Connected — seed ${data.seed} | scale ${data.scale}× | you: x=${Math.round(state.playerMarker.block_x)}, z=${Math.round(state.playerMarker.block_z)}`
+        : `Connected — seed ${data.seed} | scale ${data.scale}×`;
       loadCoarse();
+      if (state.playerMarker) loadDetail();
     } catch (e) {
       statusBar.textContent = 'Failed to connect to server';
     }

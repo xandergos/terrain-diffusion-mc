@@ -49,8 +49,27 @@ public final class ExplorerServer {
 
     private static volatile HttpServer SERVER;
     private static volatile int SERVER_PORT = -1;
+    private static volatile PlayerMarker PLAYER_MARKER;
+
+    private record PlayerMarker(double blockX, double blockZ,
+                                double nativeI, double nativeJ,
+                                double coarseI, double coarseJ) {}
 
     private ExplorerServer() {}
+
+    public static void setExploreOrigin(double blockX, double blockZ) {
+        int scale = Math.max(1, WorldScaleManager.getCurrentScale());
+        double nativeJ = blockX / scale;
+        double nativeI = blockZ / scale;
+        PLAYER_MARKER = new PlayerMarker(
+                blockX,
+                blockZ,
+                nativeI,
+                nativeJ,
+                nativeI / 256.0,
+                nativeJ / 256.0
+        );
+    }
 
     // =========================================================================
     // Lifecycle
@@ -134,6 +153,17 @@ public final class ExplorerServer {
             resp.put("channels", Arrays.asList(CHANNEL_NAMES));
             resp.put("native_resolution", NATIVE_RESOLUTION);
             resp.put("scale", WorldScaleManager.getCurrentScale());
+            PlayerMarker marker = PLAYER_MARKER;
+            if (marker != null) {
+                Map<String, Object> player = new LinkedHashMap<>();
+                player.put("block_x", marker.blockX());
+                player.put("block_z", marker.blockZ());
+                player.put("native_i", marker.nativeI());
+                player.put("native_j", marker.nativeJ());
+                player.put("coarse_i", marker.coarseI());
+                player.put("coarse_j", marker.coarseJ());
+                resp.put("player_marker", player);
+            }
             sendJson(ex, 200, resp);
         } catch (Exception e) {
             sendError(ex, 500, e.getMessage());
