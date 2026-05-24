@@ -738,6 +738,7 @@
     detailPanJ: 0,
     detailMode: 'relief',
     playerMarker: null,
+    climateBetaEnabled: false,
   };
 
   // ── DOM refs ──
@@ -924,7 +925,8 @@
 
   function detailUrl() {
     const { seed, detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj, detailMode: mode } = state;
-    return `/api/detail.png?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${mode}&_s=${seed}`;
+    const betaStamp = state.climateBetaEnabled ? 1 : 0;
+    return `/api/detail.png?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${mode}&_s=${seed}&_b=${betaStamp}`;
   }
 
   // ── Load helpers ──
@@ -947,6 +949,7 @@
 
   function loadDetail() {
     if (state.detailCI === null) return;
+    syncCoarseToDetailViewport();
     state.detailRaw = null;
     detailImg.style.display = 'block';
     detailImg.classList.add('loading');
@@ -963,7 +966,8 @@
     const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj, seed } = state;
     try {
       const mode = state.detailMode;
-      const res = await fetch(`/api/detail_raw?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${mode}&_s=${seed}`);
+      const betaStamp = state.climateBetaEnabled ? 1 : 0;
+      const res = await fetch(`/api/detail_raw?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${mode}&_s=${seed}&_b=${betaStamp}`);
       const h = parseInt(res.headers.get('X-Height'));
       const w = parseInt(res.headers.get('X-Width'));
       const hasTemp = res.headers.get('X-Has-Temp') === '1';
@@ -1008,17 +1012,57 @@
   };
 
   // ── Viewport + player markers ──
+  function getDetailViewportCoarseBounds() {
+    if (state.detailCI === null) return null;
+    const centerI = state.detailCI * 256 + state.detailPanI;
+    const centerJ = state.detailCJ * 256 + state.detailPanJ;
+    return {
+      i0: (centerI - DETAIL_SIZE / 2) / 256,
+      i1: (centerI + DETAIL_SIZE / 2) / 256,
+      j0: (centerJ - DETAIL_SIZE / 2) / 256,
+      j1: (centerJ + DETAIL_SIZE / 2) / 256,
+      centerI: centerI / 256,
+      centerJ: centerJ / 256,
+    };
+  }
+
+  function syncCoarseToDetailViewport() {
+    const view = getDetailViewportCoarseBounds();
+    if (!view) return;
+
+    const margin = Math.max(2, state.coarseWindow * 0.08);
+    const ci0 = state.coarseOffsetI - state.coarseWindow;
+    const ci1 = state.coarseOffsetI + state.coarseWindow;
+    const cj0 = state.coarseOffsetJ - state.coarseWindow;
+    const cj1 = state.coarseOffsetJ + state.coarseWindow;
+
+    let nextI = state.coarseOffsetI;
+    let nextJ = state.coarseOffsetJ;
+
+    if (view.i0 < ci0 + margin || view.i1 > ci1 - margin) {
+      nextI = Math.round(view.centerI);
+    }
+    if (view.j0 < cj0 + margin || view.j1 > cj1 - margin) {
+      nextJ = Math.round(view.centerJ);
+    }
+
+    if (nextI !== state.coarseOffsetI || nextJ !== state.coarseOffsetJ) {
+      state.coarseOffsetI = nextI;
+      state.coarseOffsetJ = nextJ;
+      loadCoarse();
+    }
+  }
+
   function updateTileMarker() {
     if (state.detailCI === null) { tileMarker.style.display = 'none'; return; }
-    const { detailCI: dci, detailCJ: dcj, detailPanI: pi, detailPanJ: pj,
-            coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
+    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
     const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
-    const centerI = dci * 256 + pi;
-    const centerJ = dcj * 256 + pj;
-    const viewI0 = (centerI - DETAIL_SIZE / 2) / 256;
-    const viewI1 = (centerI + DETAIL_SIZE / 2) / 256;
-    const viewJ0 = (centerJ - DETAIL_SIZE / 2) / 256;
-    const viewJ1 = (centerJ + DETAIL_SIZE / 2) / 256;
+    const view = getDetailViewportCoarseBounds();
+    if (!view) { tileMarker.style.display = 'none'; return; }
+    const viewI0 = view.i0;
+    const viewI1 = view.i1;
+    const viewJ0 = view.j0;
+    const viewJ1 = view.j1;
     const clipI0 = Math.max(ci0, viewI0), clipI1 = Math.min(ci1, viewI1);
     const clipJ0 = Math.max(cj0, viewJ0), clipJ1 = Math.min(cj1, viewJ1);
     if (clipI1 <= clipI0 || clipJ1 <= clipJ0) { tileMarker.style.display = 'none'; return; }
@@ -1269,6 +1313,7 @@
       // Scale is fixed to the mod's configured value (blocks per native pixel)
       state.coordScale = data.scale || 1;
       state.playerMarker = data.player_marker || null;
+      state.climateBetaEnabled = !!data.climate_beta_enabled;
       if (state.playerMarker) {
         state.coarseOffsetI = Math.round(state.playerMarker.coarse_i);
         state.coarseOffsetJ = Math.round(state.playerMarker.coarse_j);

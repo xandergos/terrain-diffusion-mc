@@ -385,6 +385,7 @@ public final class ExplorerServer {
 
             byte[] png = toPng(rgba, H, W);
             ex.getResponseHeaders().set("Content-Type", "image/png");
+            ex.getResponseHeaders().set("Cache-Control", "no-store, max-age=0");
             ex.sendResponseHeaders(200, png.length);
             ex.getResponseBody().write(png);
         } catch (Exception e) {
@@ -469,6 +470,7 @@ public final class ExplorerServer {
             }
 
             ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+            ex.getResponseHeaders().set("Cache-Control", "no-store, max-age=0");
             ex.getResponseHeaders().set("X-Height", String.valueOf(H));
             ex.getResponseHeaders().set("X-Width", String.valueOf(W));
             ex.getResponseHeaders().set("X-Has-Temp", hasTemp ? "1" : "0");
@@ -676,6 +678,7 @@ public final class ExplorerServer {
     private static void sendJson(HttpExchange ex, int status, Object obj) throws IOException {
         byte[] body = GSON.toJson(obj).getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store, max-age=0");
         ex.sendResponseHeaders(status, body.length);
         try (OutputStream os = ex.getResponseBody()) { os.write(body); }
         ex.close();

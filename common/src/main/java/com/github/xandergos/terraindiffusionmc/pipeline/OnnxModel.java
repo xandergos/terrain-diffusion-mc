@@ -37,6 +37,7 @@ public final class OnnxModel implements AutoCloseable {
     private static final AtomicBoolean cudaWarnLoggedOnce = new AtomicBoolean(false);
     private static final AtomicBoolean dmlWarnLoggedOnce = new AtomicBoolean(false);
     private static final AtomicBoolean noGpuWarnLoggedOnce = new AtomicBoolean(false);
+    private static final AtomicBoolean cpuFallbackWarnLoggedOnce = new AtomicBoolean(false);
 
     // GPU slot: when offload_models=true, only one session is alive at a time.
     private static final Object GPU_SLOT_LOCK = new Object();
@@ -290,8 +291,25 @@ public final class OnnxModel implements AutoCloseable {
             activeGpuSession = env.createSession(optimizedModelBytes, opts);
             gpuSlotHolder = this;
             LOG.debug("GPU session ready for '{}'", name);
-        } catch (OrtException e) {
-            throw new RuntimeException("Failed to create GPU session for: " + name, e);
+        } catch (OrtException gpuException) {
+            try {
+                if (cpuFallbackWarnLoggedOnce.compareAndSet(false, true)) {
+                    LOG.warn(
+                            "GPU session creation failed while swapping ONNX models. Falling back to CPU sessions for failed swaps. " +
+                            "This usually means DirectML ran out of VRAM or shared GPU memory; lower render/view distance, close the explorer, " +
+                            "or set inference.device=cpu if it keeps happening.",
+                            gpuException
+                    );
+                }
+                OrtSession.SessionOptions cpuOpts = new OrtSession.SessionOptions();
+                cpuOpts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                activeGpuSession = env.createSession(optimizedModelBytes, cpuOpts);
+                gpuSlotHolder = this;
+                LOG.debug("CPU fallback session ready for '{}'", name);
+            } catch (OrtException cpuException) {
+                gpuException.addSuppressed(cpuException);
+                throw new RuntimeException("Failed to create GPU session and CPU fallback session for: " + name, gpuException);
+            }
         }
     }
 

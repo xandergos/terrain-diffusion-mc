@@ -60,6 +60,13 @@ public final class BiomeClassifier {
      */
     public static short[] classify(float[] elev, float[] climate, int i0, int j0,
                                     float[] elevPadded, int H, int W, float pixelSizeM) {
+        return classify(elev, climate, i0, j0, elevPadded, H, W, pixelSizeM,
+                WorldScaleManager.isClimateBetaEnabled());
+    }
+
+    public static short[] classify(float[] elev, float[] climate, int i0, int j0,
+                                    float[] elevPadded, int H, int W, float pixelSizeM,
+                                    boolean useClimateBeta) {
         int area = H * W;
         short[] out = new short[area];
         for (int i = 0; i < area; i++) out[i] = PLAINS;
@@ -69,8 +76,8 @@ public final class BiomeClassifier {
         }
 
         int climateChannels = climate.length / area;
-        boolean useClimateBeta = WorldScaleManager.isClimateBetaEnabled();
-        boolean hasLapseRate = useClimateBeta && climateChannels >= 5;
+        boolean hasBetaChannel = climateChannels >= 5;
+        boolean hasLapseRate = useClimateBeta && hasBetaChannel;
 
         // Generate small perturbations from the original classifier plus threshold masks.
         float[] tempNoise = new float[area];
@@ -117,7 +124,20 @@ public final class BiomeClassifier {
                 float precipRaw = Math.max(0f, climate[2 * area + idx]);
                 float precip   = precipRaw * precipNoiseFact[idx];
                 float pCV      = climate[3 * area + idx];
-                float beta     = hasLapseRate ? climate[4 * area + idx] : 0.0f;
+                float betaRaw  = hasBetaChannel ? climate[4 * area + idx] : 0.0f;
+                float beta     = hasLapseRate ? betaRaw : 0.0f;
+
+                // The base temperature channel already follows the historic classifier behavior.
+                // When the beta option is enabled, apply an additional local lapse-rate correction
+                // in high terrain so the toggle produces a visible biome-distribution change without
+                // perturbing existing beta-off worlds.
+                float betaCooling = 0.0f;
+                if (hasLapseRate && altM > 300f) {
+                    float betaStrengthForTemp = clamp01((-betaRaw - 0.0020f) / 0.0045f);
+                    float heightFactorForTemp = clamp01((altM - 450f) / 1700f);
+                    betaCooling = 4.5f * betaStrengthForTemp * heightFactorForTemp;
+                    temp -= betaCooling;
+                }
 
                 float edgePattern = clamp01(0.5f + 0.5f * edgeNoise[idx]);
                 float finePattern = clamp01(0.5f + 0.5f * patchNoise[idx]);
@@ -209,8 +229,8 @@ public final class BiomeClassifier {
 
                 // Beta is the pipeline's local lapse rate: negative values mean strong cooling with altitude.
                 // It is deliberately world-togglable: when disabled, beta is zero and alpinePressure stays at zero.
-                float lapseStrength = clamp01((-beta - 0.0030f) / 0.0060f);
-                float alpinePressure = clamp01((altM - 450f) / 1400f) * lapseStrength;
+                float lapseStrength = hasLapseRate ? clamp01((-beta - 0.0020f) / 0.0045f) : 0.0f;
+                float alpinePressure = clamp01((altM - 350f) / 1100f) * lapseStrength;
                 float slopePressure = clamp01((slope - 0.48f) / 0.55f);
                 float forestShare = clamp01((effTreeMoisture - 0.45f) / 0.35f);
 

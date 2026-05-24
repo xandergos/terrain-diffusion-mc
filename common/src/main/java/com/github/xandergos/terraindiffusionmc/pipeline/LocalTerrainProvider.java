@@ -58,7 +58,7 @@ public final class LocalTerrainProvider {
         }
     }
 
-    private static record CacheKey(int i1, int j1, int i2, int j2) {}
+    private static record CacheKey(int i1, int j1, int i2, int j2, int scale, boolean climateBetaEnabled) {}
     private static record CacheEntry(HeightmapData data, AtomicLong lastAccessed) {}
 
     private static final int MAX_CACHE_SIZE = 64;
@@ -181,31 +181,33 @@ public final class LocalTerrainProvider {
      * If the caller is the server or a chunk worker, the game will stall until this returns.
      */
     public HeightmapData fetchHeightmap(int i1, int j1, int i2, int j2) {
-        CacheKey key = new CacheKey(i1, j1, i2, j2);
+        int scale = WorldScaleManager.getCurrentScale();
+        boolean climateBetaEnabled = WorldScaleManager.isClimateBetaEnabled();
+        CacheKey key = new CacheKey(i1, j1, i2, j2, scale, climateBetaEnabled);
         CacheEntry cached = CACHE.get(key);
         if (cached != null) {
             cached.lastAccessed.set(CACHE_CLOCK.incrementAndGet());
             return cached.data;
         }
 
-        return this.genHeightmap(key, i1, j1, i2, j2);
+        return this.genHeightmap(key, i1, j1, i2, j2, scale, climateBetaEnabled);
     }
 
-    private HeightmapData genHeightmap(CacheKey key, int i1, int j1, int i2, int j2) {
-        int scale = WorldScaleManager.getCurrentScale();
+    private HeightmapData genHeightmap(CacheKey key, int i1, int j1, int i2, int j2,
+                                       int scale, boolean climateBetaEnabled) {
         FutureTask<HeightmapData> task = new FutureTask<>(() -> {
             long computedWindowCountBefore = pipeline.getTotalComputedWindowCount();
             HeightmapData data = scale <= 1
-                    ? handle1x(i1, j1, i2, j2)
-                    : handleUpsampled(i1, j1, i2, j2, scale);
+                    ? handle1x(i1, j1, i2, j2, climateBetaEnabled)
+                    : handleUpsampled(i1, j1, i2, j2, scale, climateBetaEnabled);
             long computedWindowCountAfter = pipeline.getTotalComputedWindowCount();
 
             long newlyComputedWindowCount = computedWindowCountAfter - computedWindowCountBefore;
             int regionWidth = j2 - j1;
             int regionHeight = i2 - i1;
             LOG.info(
-                    "Terrain Diffusion ({}) finished generating region {}x{} ({} newly computed windows)",
-                    OnnxModel.getResolvedInferenceProvider(), regionWidth, regionHeight, newlyComputedWindowCount);
+                    "Terrain Diffusion ({}) finished generating region {}x{} beta={} ({} newly computed windows)",
+                    OnnxModel.getResolvedInferenceProvider(), regionWidth, regionHeight, climateBetaEnabled, newlyComputedWindowCount);
             CACHE.put(key, new CacheEntry(data, new AtomicLong(CACHE_CLOCK.incrementAndGet())));
             evictLruTo(MAX_CACHE_SIZE);
             PENDING.remove(key);
@@ -217,8 +219,9 @@ public final class LocalTerrainProvider {
             int regionWidth = j2 - j1;
             int regionHeight = i2 - i1;
             LOG.info(
-                    "Terrain Diffusion ({}) uncached region requested: ({}, {})-({}, {}) size {}x{}",
-                    OnnxModel.getResolvedInferenceProvider(), j1, i1, j2, i2, regionWidth, regionHeight);
+                    "Terrain Diffusion ({}) uncached region requested: ({}, {})-({}, {}) size {}x{} scale={} beta={}",
+                    OnnxModel.getResolvedInferenceProvider(), j1, i1, j2, i2, regionWidth, regionHeight,
+                    scale, climateBetaEnabled);
             INFERENCE_EXECUTOR.submit(toRun);
         }
         try {
@@ -244,7 +247,7 @@ public final class LocalTerrainProvider {
     // Scale == 1: block coords == native pixel coords
     // =========================================================================
 
-    private HeightmapData handle1x(int i1, int j1, int i2, int j2) {
+    private HeightmapData handle1x(int i1, int j1, int i2, int j2, boolean climateBetaEnabled) {
         int H = i2 - i1, W = j2 - j1;
 
         float[] elevPadded = pipeline.get(i1 - 1, j1 - 1, i2 + 1, j2 + 1, false)[0];
@@ -252,7 +255,8 @@ public final class LocalTerrainProvider {
         float[] elevFlat = out[0];
         float[] climate  = out[1];
 
-        short[] biomeFlat = BiomeClassifier.classify(elevFlat, climate, i1, j1, elevPadded, H, W, NATIVE_RESOLUTION);
+        short[] biomeFlat = BiomeClassifier.classify(elevFlat, climate, i1, j1, elevPadded, H, W,
+                NATIVE_RESOLUTION, climateBetaEnabled);
         return buildHeightmapData(elevFlat, biomeFlat, H, W);
     }
 
@@ -260,7 +264,7 @@ public final class LocalTerrainProvider {
     // Scale > 1: pipeline at native res → bilinear upsample to block res
     // =========================================================================
 
-    private HeightmapData handleUpsampled(int i1, int j1, int i2, int j2, int scale) {
+    private HeightmapData handleUpsampled(int i1, int j1, int i2, int j2, int scale, boolean climateBetaEnabled) {
         int H = i2 - i1, W = j2 - j1;
         float pixelSizeM = NATIVE_RESOLUTION / scale;
 
@@ -299,7 +303,8 @@ public final class LocalTerrainProvider {
 
         float[] elevOut = addElevationNoise(elevSmooth, elevPadded, i1, j1, H, W, pixelSizeM);
 
-        short[] biomeFlat = BiomeClassifier.classify(elevSmooth, climate, i1, j1, elevPadded, H, W, pixelSizeM);
+        short[] biomeFlat = BiomeClassifier.classify(elevSmooth, climate, i1, j1, elevPadded, H, W,
+                pixelSizeM, climateBetaEnabled);
         return buildHeightmapData(elevOut, biomeFlat, H, W);
     }
 
