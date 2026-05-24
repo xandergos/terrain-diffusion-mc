@@ -1,11 +1,13 @@
 package com.github.xandergos.terraindiffusionmc.pipeline;
 
+import com.github.xandergos.terraindiffusionmc.world.WorldScaleManager;
+
 import static com.github.xandergos.terraindiffusionmc.biome.BiomePalette.*;
 
 /**
  * Rule-based biome classifier driven by the pipeline climate channels:
- * temperature, temperature seasonality, precipitation, precipitation variability and, when
- * available, the local lapse-rate beta produced by the pipeline.
+ * temperature, temperature seasonality, precipitation and precipitation variability. The optional
+ * local lapse-rate beta channel is used only when enabled in Terrain Diffusion world settings.
  *
  * <p>Internal biome IDs are defined in {@code BiomePalette}; this class only decides which
  * ID to emit for each terrain pixel.</p>
@@ -67,7 +69,8 @@ public final class BiomeClassifier {
         }
 
         int climateChannels = climate.length / area;
-        boolean hasLapseRate = climateChannels >= 5;
+        boolean useClimateBeta = WorldScaleManager.isClimateBetaEnabled();
+        boolean hasLapseRate = useClimateBeta && climateChannels >= 5;
 
         // Generate small perturbations from the original classifier plus threshold masks.
         float[] tempNoise = new float[area];
@@ -114,7 +117,7 @@ public final class BiomeClassifier {
                 float precipRaw = Math.max(0f, climate[2 * area + idx]);
                 float precip   = precipRaw * precipNoiseFact[idx];
                 float pCV      = climate[3 * area + idx];
-                float beta     = hasLapseRate ? climate[4 * area + idx] : -0.0060f;
+                float beta     = hasLapseRate ? climate[4 * area + idx] : 0.0f;
 
                 float edgePattern = clamp01(0.5f + 0.5f * edgeNoise[idx]);
                 float finePattern = clamp01(0.5f + 0.5f * patchNoise[idx]);
@@ -205,8 +208,7 @@ public final class BiomeClassifier {
                 boolean stableTemp = tSeason < 900f;
 
                 // Beta is the pipeline's local lapse rate: negative values mean strong cooling with altitude.
-                // Use it to favor alpine transition biomes on true montane gradients instead of using grove
-                // as the generic cold/dry fallback.
+                // It is deliberately world-togglable: when disabled, beta is zero and alpinePressure stays at zero.
                 float lapseStrength = clamp01((-beta - 0.0030f) / 0.0060f);
                 float alpinePressure = clamp01((altM - 450f) / 1400f) * lapseStrength;
                 float slopePressure = clamp01((slope - 0.48f) / 0.55f);

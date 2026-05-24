@@ -4,5 +4,8 @@
   "terrain-diffusion-mc.world_settings.open_button": "Terrain Settings",
   "terrain-diffusion-mc.world_settings.scale": "World Scale",
   "terrain-diffusion-mc.world_settings.world_scale_description": "Set World Scale for this world.",
-  "terrain-diffusion-mc.world_settings.scale_error": "Scale must be an integer >= 1"
+  "terrain-diffusion-mc.world_settings.scale_error": "Scale must be an integer between 1 and 6",
+  "terrain-diffusion-mc.world_settings.climate_beta_description": "Experimental biome climate beta channel.",
+  "terrain-diffusion-mc.world_settings.climate_beta_on": "Climate Beta: ON",
+  "terrain-diffusion-mc.world_settings.climate_beta_off": "Climate Beta: OFF"
 }

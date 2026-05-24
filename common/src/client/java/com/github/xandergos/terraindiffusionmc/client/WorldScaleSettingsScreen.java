@@ -23,7 +23,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * World creation settings screen for selecting the initial terrain scale of a world.
+ * World creation settings screen for selecting initial terrain diffusion world settings.
  */
 public final class WorldScaleSettingsScreen extends Screen {
     private static final String MOD_ID = "terrain-diffusion-mc";
@@ -31,19 +31,24 @@ public final class WorldScaleSettingsScreen extends Screen {
     private static final int TEXT_FIELD_HEIGHT = 20;
     private static final int BUTTON_WIDTH = 80;
     private static final int BUTTON_HEIGHT = 20;
+    private static final int TOGGLE_BUTTON_WIDTH = 180;
 
-    private static final Component LABEL_TEXT = Component.literal("World Scale");
-    private static final Component DESCRIPTION_TEXT = Component.literal("Enter an integer value (1-6)");
-    private static final Component ERROR_TEXT = Component.literal("Scale must be an integer between 1 and 6")
+    private static final Component LABEL_TEXT = Component.translatable("terrain-diffusion-mc.world_settings.scale");
+    private static final Component DESCRIPTION_TEXT = Component.translatable("terrain-diffusion-mc.world_settings.world_scale_description");
+    private static final Component BETA_DESCRIPTION_TEXT = Component.translatable("terrain-diffusion-mc.world_settings.climate_beta_description");
+    private static final Component ERROR_TEXT = Component.translatable("terrain-diffusion-mc.world_settings.scale_error")
             .withStyle(ChatFormatting.RED);
 
     private final Screen parentScreen;
     private EditBox scaleTextField;
     private StringWidget validationTextWidget;
+    private Button climateBetaButton;
+    private boolean climateBetaEnabled;
 
     public WorldScaleSettingsScreen(Screen parentScreen) {
         super(Component.translatable("terrain-diffusion-mc.world_settings.title"));
         this.parentScreen = parentScreen;
+        this.climateBetaEnabled = WorldScaleSelectionState.getPendingClimateBetaEnabledOrDefault();
     }
 
     @Override
@@ -53,11 +58,11 @@ public final class WorldScaleSettingsScreen extends Screen {
 
         addCenteredTextWidget(this.title, centerX, 20, 0xFFFFFF);
 
-        addCenteredTextWidget(DESCRIPTION_TEXT, centerX, centerY - 34, 0xAAAAAA);
-        addCenteredTextWidget(LABEL_TEXT, centerX, centerY - 22, 0xFFFFFF);
+        addCenteredTextWidget(DESCRIPTION_TEXT, centerX, centerY - 64, 0xAAAAAA);
+        addCenteredTextWidget(LABEL_TEXT, centerX, centerY - 52, 0xFFFFFF);
 
         scaleTextField = new EditBox(this.font,
-                centerX - TEXT_FIELD_WIDTH / 2, centerY - 10,
+                centerX - TEXT_FIELD_WIDTH / 2, centerY - 40,
                 TEXT_FIELD_WIDTH, TEXT_FIELD_HEIGHT,
                 LABEL_TEXT);
         scaleTextField.setValue(String.valueOf(WorldScaleSelectionState.getPendingScaleOrDefault()));
@@ -65,14 +70,21 @@ public final class WorldScaleSettingsScreen extends Screen {
         this.addRenderableWidget(scaleTextField);
         this.setInitialFocus(scaleTextField);
 
+        addCenteredTextWidget(BETA_DESCRIPTION_TEXT, centerX, centerY - 12, 0xAAAAAA);
+        climateBetaButton = Button.builder(climateBetaButtonText(), b -> {
+            climateBetaEnabled = !climateBetaEnabled;
+            climateBetaButton.setMessage(climateBetaButtonText());
+        }).bounds(centerX - TOGGLE_BUTTON_WIDTH / 2, centerY, TOGGLE_BUTTON_WIDTH, BUTTON_HEIGHT).build();
+        this.addRenderableWidget(climateBetaButton);
+
         this.addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onDonePressed())
-                .bounds(centerX - BUTTON_WIDTH - 5, centerY + 20, BUTTON_WIDTH, BUTTON_HEIGHT)
+                .bounds(centerX - BUTTON_WIDTH - 5, centerY + 34, BUTTON_WIDTH, BUTTON_HEIGHT)
                 .build());
         this.addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> onClose())
-                .bounds(centerX + 5, centerY + 20, BUTTON_WIDTH, BUTTON_HEIGHT)
+                .bounds(centerX + 5, centerY + 34, BUTTON_WIDTH, BUTTON_HEIGHT)
                 .build());
 
-        validationTextWidget = new StringWidget(0, centerY + 46, this.width, 9, Component.empty(), this.font);
+        validationTextWidget = new StringWidget(0, centerY + 60, this.width, 9, Component.empty(), this.font);
         this.addRenderableWidget(validationTextWidget);
     }
 
@@ -86,6 +98,13 @@ public final class WorldScaleSettingsScreen extends Screen {
         this.addRenderableWidget(widget);
     }
 
+    private Component climateBetaButtonText() {
+        return Component.translatable(
+                climateBetaEnabled
+                        ? "terrain-diffusion-mc.world_settings.climate_beta_on"
+                        : "terrain-diffusion-mc.world_settings.climate_beta_off");
+    }
+
     @Override
     public void onClose() {
         if (this.minecraft != null) {
@@ -94,7 +113,7 @@ public final class WorldScaleSettingsScreen extends Screen {
     }
 
     /**
-     * Parses and validates the chosen scale, then stores it as a pending world-creation value.
+     * Parses and validates the chosen scale, then stores it as pending world-creation settings.
      */
     private void onDonePressed() {
         String rawScaleValue = scaleTextField.getValue().trim();
@@ -109,7 +128,7 @@ public final class WorldScaleSettingsScreen extends Screen {
                 return;
             }
             applyWorldHeightForScale(selectedScale);
-            WorldScaleSelectionState.setPendingScale(selectedScale);
+            WorldScaleSelectionState.setPendingSettings(selectedScale, climateBetaEnabled);
             onClose();
         } catch (NumberFormatException exception) {
             validationTextWidget.setMessage(ERROR_TEXT);

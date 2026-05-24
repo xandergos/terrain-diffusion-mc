@@ -153,6 +153,7 @@ public final class ExplorerServer {
             resp.put("channels", Arrays.asList(CHANNEL_NAMES));
             resp.put("native_resolution", NATIVE_RESOLUTION);
             resp.put("scale", WorldScaleManager.getCurrentScale());
+            resp.put("climate_beta_enabled", WorldScaleManager.isClimateBetaEnabled());
             PlayerMarker marker = PLAYER_MARKER;
             if (marker != null) {
                 Map<String, Object> player = new LinkedHashMap<>();

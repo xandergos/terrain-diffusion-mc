@@ -1281,9 +1281,10 @@
       buildChannelButtons(data.channels);
       updateCoordScale();
       updateCoarseZoomLabel();
+      const betaLabel = data.climate_beta_enabled ? 'beta on' : 'beta off';
       statusBar.textContent = state.playerMarker
-        ? `Connected — seed ${data.seed} | scale ${data.scale}× | you: x=${Math.round(state.playerMarker.block_x)}, z=${Math.round(state.playerMarker.block_z)}`
-        : `Connected — seed ${data.seed} | scale ${data.scale}×`;
+        ? `Connected — seed ${data.seed} | scale ${data.scale}× | ${betaLabel} | you: x=${Math.round(state.playerMarker.block_x)}, z=${Math.round(state.playerMarker.block_z)}`
+        : `Connected — seed ${data.seed} | scale ${data.scale}× | ${betaLabel}`;
       loadCoarse();
       if (state.playerMarker) loadDetail();
     } catch (e) {
