@@ -6,4 +6,3 @@
   "terrain-diffusion-mc.world_settings.world_scale_description": "Set World Scale for this world.",
   "terrain-diffusion-mc.world_settings.scale_error": "Scale must be an integer >= 1"
 }
-

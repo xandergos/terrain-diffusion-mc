@@ -18,31 +18,30 @@ public final class BiomeClassifierSmokeTest {
         int H = 64;
         int W = 64;
         float[] elev = new float[H * W];
-        float[] climate = new float[4 * H * W];
+        float[] climate = new float[5 * H * W];
         float[] padded = new float[(H + 2) * (W + 2)];
 
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
                 int idx = r * W + c;
 
-                // Four simple climate zones plus a narrow mountain ridge. This intentionally uses
-                // only the four pipeline climate values consumed by BiomeClassifier.
+                // Four simple climate zones plus a narrow mountain ridge.
                 if (r < H / 2 && c < W / 2) {
                     // Cold/wet: snowy plains, taiga variants, frozen ocean if below sea level.
                     elev[idx] = 80f;
-                    setClimate(climate, H, W, idx, -7f, 2200f, 520f, 45f);
+                    setClimate(climate, H, W, idx, -7f, 2200f, 520f, 45f, -0.0065f);
                 } else if (r < H / 2) {
                     // Hot/dry highland: desert/badlands family.
                     elev[idx] = 650f;
-                    setClimate(climate, H, W, idx, 32f, 900f, 180f, 70f);
+                    setClimate(climate, H, W, idx, 32f, 900f, 180f, 70f, -0.0040f);
                 } else if (c < W / 2) {
                     // Temperate/wet upland: forest, flower/birch/dark forest variants.
                     elev[idx] = 420f;
-                    setClimate(climate, H, W, idx, 16f, 700f, 950f, 30f);
+                    setClimate(climate, H, W, idx, 16f, 700f, 950f, 30f, -0.0060f);
                 } else {
                     // Warm/wet lowland with a submerged patch: swamp/jungle/ocean variants.
                     elev[idx] = (r > 48 && c > 48) ? -260f : 60f;
-                    setClimate(climate, H, W, idx, 25f, 600f, 1450f, 35f);
+                    setClimate(climate, H, W, idx, 25f, 600f, 1450f, 35f, -0.0050f);
                 }
 
                 if (Math.abs(c - W / 2) < 2) {
@@ -77,11 +76,12 @@ public final class BiomeClassifierSmokeTest {
     }
 
     private static void setClimate(float[] climate, int H, int W, int idx,
-                                   float temp, float tSeason, float precip, float pCV) {
+                                   float temp, float tSeason, float precip, float pCV, float beta) {
         int area = H * W;
         climate[idx] = temp;
         climate[area + idx] = tSeason;
         climate[2 * area + idx] = precip;
         climate[3 * area + idx] = pCV;
+        climate[4 * area + idx] = beta;
     }
 }

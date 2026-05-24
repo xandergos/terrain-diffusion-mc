@@ -3,8 +3,9 @@ package com.github.xandergos.terraindiffusionmc.pipeline;
 import static com.github.xandergos.terraindiffusionmc.biome.BiomePalette.*;
 
 /**
- * Rule-based biome classifier driven by the four pipeline climate channels:
- * temperature, temperature seasonality, precipitation and precipitation variability.
+ * Rule-based biome classifier driven by the pipeline climate channels:
+ * temperature, temperature seasonality, precipitation, precipitation variability and, when
+ * available, the local lapse-rate beta produced by the pipeline.
  *
  * <p>Internal biome IDs are defined in {@code BiomePalette}; this class only decides which
  * ID to emit for each terrain pixel.</p>
@@ -17,12 +18,18 @@ public final class BiomeClassifier {
     private static final FastNoiseLite PRECIP_NOISE;
     private static final FastNoiseLite SNOW_NOISE, SNOW_NOISE_FINE;
 
+    // Extra spatial masks used only near biome thresholds. These make transitions hachured and
+    // granular instead of drawing hard contour lines from the raw climate values.
+    private static final FastNoiseLite EDGE_NOISE, PATCH_NOISE;
+
     static {
         TEMP_NOISE = makeFnl(12345, 1f/500f, 3, 2f, 0.5f);
         TEMP_NOISE_FINE = makeFnl(54321, 1f/128f, 2, 2f, 0.5f);
         PRECIP_NOISE = makeFnl(12345, 1f/500f, 5, 2f, 0.5f);
         SNOW_NOISE = makeFnl(12345, 1f/500f, 3, 2f, 0.5f);
         SNOW_NOISE_FINE = makeFnl(54321, 1f/128f, 2, 2f, 0.5f);
+        EDGE_NOISE = makeFnl(24680, 1f/96f, 3, 2f, 0.55f);
+        PATCH_NOISE = makeFnl(13579, 1f/36f, 2, 2f, 0.60f);
     }
 
     private static FastNoiseLite makeFnl(int seed, float freq, int oct, float lac, float gain) {
@@ -40,7 +47,7 @@ public final class BiomeClassifier {
      * Classify biomes for a grid of pixels.
      *
      * @param elev       elevation in meters, (H, W) row-major
-     * @param climate    climate data (4, H, W) row-major or null
+     * @param climate    climate data, at least (4, H, W), optionally (5, H, W) with beta
      * @param i0         top-left row in world space (for noise sampling)
      * @param j0         top-left col in world space
      * @param elevPadded elevation with 1-pixel padding, (H+2, W+2) row-major
@@ -51,17 +58,23 @@ public final class BiomeClassifier {
      */
     public static short[] classify(float[] elev, float[] climate, int i0, int j0,
                                     float[] elevPadded, int H, int W, float pixelSizeM) {
-        short[] out = new short[H * W];
-        for (int i = 0; i < H * W; i++) out[i] = PLAINS;
+        int area = H * W;
+        short[] out = new short[area];
+        for (int i = 0; i < area; i++) out[i] = PLAINS;
 
-        if (climate == null || climate.length < 4 * H * W) {
+        if (climate == null || climate.length < 4 * area) {
             return out;
         }
 
-        // Generate small perturbations from the original classifier.
-        float[] tempNoise = new float[H * W];
-        float[] precipNoiseFact = new float[H * W];
-        float[] snowNoise = new float[H * W];
+        int climateChannels = climate.length / area;
+        boolean hasLapseRate = climateChannels >= 5;
+
+        // Generate small perturbations from the original classifier plus threshold masks.
+        float[] tempNoise = new float[area];
+        float[] precipNoiseFact = new float[area];
+        float[] snowNoise = new float[area];
+        float[] edgeNoise = new float[area];
+        float[] patchNoise = new float[area];
 
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
@@ -77,6 +90,9 @@ public final class BiomeClassifier {
                 float snc = SNOW_NOISE.GetNoise(nx, ny);
                 float snf = SNOW_NOISE_FINE.GetNoise(nx, ny);
                 snowNoise[idx] = 3.0f * snc + 2.0f * snf;
+
+                edgeNoise[idx] = EDGE_NOISE.GetNoise(nx, ny);
+                patchNoise[idx] = PATCH_NOISE.GetNoise(nx, ny);
             }
         }
 
@@ -91,13 +107,17 @@ public final class BiomeClassifier {
                 float altM      = Math.max(0f, elevVal);
                 float slope     = slopeRatio[idx];
 
-                // Climate channels: [0]=temp, [1]=t_season, [2]=precip, [3]=p_cv
+                // Climate channels: [0]=temp, [1]=t_season, [2]=precip, [3]=p_cv, [4]=beta/lapse-rate.
                 float tempRaw  = climate[idx];
                 float temp     = tempRaw + tempNoise[idx];
-                float tSeason  = climate[H * W + idx];
-                float precipRaw = Math.max(0f, climate[2 * H * W + idx]);
+                float tSeason  = climate[area + idx];
+                float precipRaw = Math.max(0f, climate[2 * area + idx]);
                 float precip   = precipRaw * precipNoiseFact[idx];
-                float pCV      = climate[3 * H * W + idx];
+                float pCV      = climate[3 * area + idx];
+                float beta     = hasLapseRate ? climate[4 * area + idx] : -0.0060f;
+
+                float edgePattern = clamp01(0.5f + 0.5f * edgeNoise[idx]);
+                float finePattern = clamp01(0.5f + 0.5f * patchNoise[idx]);
 
                 // Derived climate variables
                 float tStd     = tSeason / 100f;
@@ -172,7 +192,7 @@ public final class BiomeClassifier {
                 boolean warm      = temp >= 20f && temp < 26f;
                 boolean hot       = temp >= 26f;
 
-                // Climate refinements from the four pipeline values.
+                // Climate refinements from the pipeline values.
                 boolean veryDry = treeMoisture < 0.12f || precip < 180f;
                 boolean dry = treeMoisture < 0.35f || precip < 350f;
                 boolean semiDry = treeMoisture < 0.55f || precip < 520f;
@@ -184,12 +204,27 @@ public final class BiomeClassifier {
                 boolean highlySeasonalTemp = tSeason > 1800f;
                 boolean stableTemp = tSeason < 900f;
 
+                // Beta is the pipeline's local lapse rate: negative values mean strong cooling with altitude.
+                // Use it to favor alpine transition biomes on true montane gradients instead of using grove
+                // as the generic cold/dry fallback.
+                float lapseStrength = clamp01((-beta - 0.0030f) / 0.0060f);
+                float alpinePressure = clamp01((altM - 450f) / 1400f) * lapseStrength;
+                float slopePressure = clamp01((slope - 0.48f) / 0.55f);
+                float forestShare = clamp01((effTreeMoisture - 0.45f) / 0.35f);
+
                 // Cold elevated dry/barren areas used to become broad empty grove bands.
                 // Keep snowy_slope selection untouched: these flags are only consumed when !hasSnow.
                 boolean coldElevated = altM > 1050f && temp < 6f;
                 boolean coldElevatedIceSpikesDesert = coldElevated && !hasSnow && naturalTreesNone
                         && (barren || dry || (altM > 1550f && semiDry && temp < 3f));
-                boolean coldElevatedGroveDesert = coldElevatedIceSpikesDesert && treesNone;
+
+                // Hot/warm dry cliffs should remain in the badlands family instead of being
+                // converted to stony_peaks by the generic bare-slope rule. That keeps mesa-like
+                // surface behavior for badland terrain while preserving stony peaks elsewhere.
+                boolean badlandsClimate = (warm || hot)
+                        && (veryDry || semiDry || (dry && highland))
+                        && precip < 650f
+                        && treeMoisture < 0.70f;
 
                 short biome = PLAINS;
 
@@ -203,72 +238,112 @@ public final class BiomeClassifier {
                     if (slopeBare) {
                         if (coldElevated) {
                             biome = chooseColdElevatedPeak(altM, temp, slope, snowNoise[idx], tempNoise[idx], coldElevatedIceSpikesDesert);
+                        } else if (badlandsClimate) {
+                            biome = chooseMesaBiome(altM, slope, treeMoisture, precip, seasonalPrecip, edgePattern);
                         } else {
                             biome = hasSnow ? FROZEN_PEAKS : STONY_PEAKS;
                         }
                     } else if (hasSnow) {
-                        if (treesNone) biome = SNOWY_SLOPES;
-                        else if (treesSparse || treesForest) biome = SNOWY_TAIGA_SPARSE;
-                        else biome = SNOWY_TAIGA;
+                        if (treesNone) {
+                            biome = SNOWY_SLOPES;
+                        } else if (treesSparse || treesForest) {
+                            float groveShare = clamp01((treeMoisture - 0.35f) / 0.65f)
+                                    * clamp01((8f - temp) / 14f)
+                                    * clamp01((altM - 1400f) / 1100f);
+                            biome = mix(SNOWY_TAIGA, GROVE, groveShare, edgePattern);
+                        } else {
+                            biome = SNOWY_TAIGA;
+                        }
                     } else if (treesNone) {
-                        if (coldElevatedGroveDesert) biome = ICE_SPIKES;
-                        else if (barren) biome = WINDSWEPT_HILLS;
-                        else if (dry) biome = GROVE;
-                        else biome = MEADOW;
+                        if (coldElevatedIceSpikesDesert) {
+                            float iceShare = 0.18f + 0.30f * clamp01((altM - 1500f) / 1400f) + 0.20f * clamp01((0.22f - treeMoisture) / 0.22f);
+                            biome = mix(SNOWY_PLAINS, ICE_SPIKES, iceShare, finePattern);
+                        } else if (barren || veryDry) {
+                            biome = MEADOW;
+                        } else if (dry || semiDry || alpinePressure > 0.35f) {
+                            biome = MEADOW;
+                        } else {
+                            biome = MEADOW;
+                        }
                     } else if (treesSparse || treesForest) {
                         if (cool && moist && stablePrecip) biome = CHERRY_GROVE;
-                        else biome = TAIGA_SPARSE;
+                        else if ((cold || cool) && (dry || alpinePressure > 0.45f)) {
+                            biome = mix(MEADOW, TAIGA, clamp01((treeMoisture - 0.28f) / 0.50f), edgePattern);
+                        } else biome = mix(PLAINS, TAIGA, clamp01((effTreeMoisture - 0.20f) / 0.45f), edgePattern);
                     } else {
                         biome = moist ? OLD_GROWTH_SPRUCE_TAIGA : TAIGA;
                     }
                 } else {
-                    // Lowland/midland. The broad tree classes are the same as before; subtype selection
-                    // is now finer and comes from climate/elevation instead of scattered hard-coded IDs.
+                    // Lowland/midland. Broad tree classes stay stable; subtype selection is finer and
+                    // uses threshold masks so adjacent climate classes interleave instead of snapping.
                     if (hasSnow && treesNone) {
                         if (frozen && lowland && precip > 250f && !slopeMedium) biome = ICE_SPIKES;
-                        else biome = SNOWY_PLAINS;
+                        else if (!lowland || alpinePressure > 0.20f) {
+                            biome = mix(SNOWY_PLAINS, SNOWY_SLOPES,
+                                    0.18f * clamp01((altM - 650f) / 1200f) * (0.35f + 0.50f * alpinePressure), edgePattern);
+                        } else biome = SNOWY_PLAINS;
                     } else if (hasSnow) {
                         if (treesDense && moist) biome = SNOWY_TAIGA;
-                        else biome = (treesSparse || treesForest) ? SNOWY_TAIGA_SPARSE : SNOWY_TAIGA;
+                        else if (alpinePressure > 0.35f && (treesSparse || treesForest)) {
+                            biome = mix(SNOWY_SLOPES, SNOWY_TAIGA,
+                                    clamp01((treeMoisture - 0.30f) / 0.55f), edgePattern);
+                        } else biome = (treesSparse || treesForest)
+                                ? mix(SNOWY_PLAINS, SNOWY_TAIGA, clamp01((effTreeMoisture - 0.22f) / 0.50f), edgePattern)
+                                : SNOWY_TAIGA;
                     } else if (treesNone) {
-                        if (coldElevatedGroveDesert) {
-                            biome = ICE_SPIKES;
+                        if (coldElevatedIceSpikesDesert) {
+                            float iceShare = 0.12f + 0.25f * clamp01((altM - 1200f) / 1300f) + 0.20f * clamp01((0.18f - treeMoisture) / 0.18f);
+                            biome = mix(SNOWY_PLAINS, ICE_SPIKES, iceShare, finePattern);
                         } else if ((warm || hot) && veryDry) {
-                            if (hot && upland && precip > 90f && precip < 320f && treeMoisture > 0.04f) biome = BADLANDS;
-                            else biome = DESERT;
+                            if (hot && upland && precip > 90f && precip < 320f && treeMoisture > 0.04f) {
+                                biome = mix(SAVANNA, BADLANDS, 0.65f, edgePattern);
+                            } else {
+                                float savannaFringe = 0.10f * clamp01((precip - 120f) / 220f) + 0.10f * clamp01((treeMoisture - 0.06f) / 0.16f);
+                                biome = mix(DESERT, SAVANNA, savannaFringe, finePattern);
+                            }
                         } else if ((warm || hot) && semiDry) {
                             if (slopeMedium && highland) biome = ERODED_BADLANDS;
-                            else biome = BADLANDS;
+                            else if (semiDry && highland && !seasonalPrecip) {
+                                biome = mix(BADLANDS, WOODED_BADLANDS, 0.25f + 0.20f * slopePressure, edgePattern);
+                            } else {
+                                float savannaShare = clamp01((treeMoisture - 0.25f) / 0.35f) + (seasonalPrecip ? 0.20f : 0f);
+                                biome = mix(BADLANDS, SAVANNA, savannaShare, edgePattern);
+                            }
                         } else if (barren && !lowland && (cold || cool || temperate)) {
-                            biome = slopeMedium ? WINDSWEPT_GRAVELLY_HILLS : GROVE;
+                            biome = MEADOW;
                         } else if (dry) {
-                            biome = slopeMedium ? WINDSWEPT_HILLS : GROVE;
+                            if (warm || hot) biome = mix(DESERT, SAVANNA, 0.22f * clamp01((treeMoisture - 0.16f) / 0.22f), edgePattern);
+                            else if (cool || cold || highland || alpinePressure > 0.25f) biome = MEADOW;
+                            else biome = mix(PLAINS, SAVANNA, 0.08f, edgePattern);
                         } else if (cool && moist && upland && stablePrecip) {
                             biome = MEADOW;
                         } else {
-                            biome = stablePrecip && temperate ? SUNFLOWER_PLAINS : PLAINS;
+                            short openBase = stablePrecip && temperate ? SUNFLOWER_PLAINS : PLAINS;
+                            biome = mix(openBase, FOREST, 0.06f * clamp01((effTreeMoisture - 0.18f) / 0.20f), edgePattern);
                         }
                     } else if (treesSparse || treesForest) {
                         if (hot) {
-                            if (saturated && lowland && stablePrecip) biome = BAMBOO_JUNGLE;
+                            if (semiDry) biome = SAVANNA;
+                            else if (saturated && lowland && stablePrecip) biome = BAMBOO_JUNGLE;
                             else biome = SPARSE_JUNGLE;
                         } else if (warm) {
                             if (semiDry && highland && !slopeMedium && !seasonalPrecip) biome = WOODED_BADLANDS;
                             else if (semiDry && seasonalPrecip) biome = slopeMedium ? WINDSWEPT_SAVANNA : (highland ? SAVANNA_PLATEAU : SAVANNA);
                             else if (veryMoist && lowland) biome = MANGROVE_SWAMP;
-                            else if (treesForest && !slopeMedium) biome = FOREST_SPARSE;
+                            else if (treesForest && !slopeMedium) biome = mix(SAVANNA, FOREST, forestShare, edgePattern);
                             else biome = SAVANNA;
                         } else if (temperate) {
                             if (slopeMedium) biome = WINDSWEPT_FOREST;
                             else if (moist && stablePrecip && upland) biome = OLD_GROWTH_BIRCH_FOREST;
                             else if (moist && stablePrecip) biome = FLOWER_FOREST;
-                            else if (stableTemp && !veryMoist) biome = BIRCH_FOREST;
-                            else biome = FOREST_SPARSE;
-                        } else if (cool) {
-                            if (moist && stablePrecip && upland) biome = CHERRY_GROVE;
-                            else biome = TAIGA_SPARSE;
+                            else if (stableTemp && !veryMoist && forestShare > 0.72f) biome = BIRCH_FOREST;
+                            else biome = mix(PLAINS, FOREST, 0.20f + 0.55f * forestShare, edgePattern);
+                        } else if (cool || cold) {
+                            if (moist && stablePrecip && upland && cool) biome = CHERRY_GROVE;
+                            else if (dry || alpinePressure > 0.45f) biome = mix(MEADOW, TAIGA, clamp01((treeMoisture - 0.28f) / 0.50f), edgePattern);
+                            else biome = mix(PLAINS, TAIGA, clamp01((effTreeMoisture - 0.20f) / 0.45f), edgePattern);
                         } else {
-                            biome = TAIGA_SPARSE;
+                            biome = TAIGA;
                         }
                     } else if (treesDense) {
                         if (hot) {
@@ -283,11 +358,11 @@ public final class BiomeClassifier {
                             else if (veryMoist && stablePrecip) biome = DARK_FOREST;
                             else if (moist && stableTemp && upland) biome = OLD_GROWTH_BIRCH_FOREST;
                             else if (moist && stableTemp) biome = FLOWER_FOREST;
-                            else biome = FOREST;
+                            else biome = mix(PLAINS, FOREST, clamp01((effTreeMoisture - 0.70f) / 0.60f), edgePattern);
                         } else if (cool || cold) {
                             if (veryMoist && !highlySeasonalTemp) biome = OLD_GROWTH_SPRUCE_TAIGA;
                             else if (moist) biome = OLD_GROWTH_PINE_TAIGA;
-                            else biome = TAIGA;
+                            else biome = mix(PLAINS, TAIGA, clamp01((effTreeMoisture - 0.70f) / 0.60f), edgePattern);
                         } else {
                             biome = FOREST;
                         }
@@ -311,6 +386,8 @@ public final class BiomeClassifier {
                 if (slopeBare && !isOcean && !mountains) {
                     if (coldElevated) {
                         biome = chooseColdElevatedPeak(altM, temp, slope, snowNoise[idx], tempNoise[idx], coldElevatedIceSpikesDesert);
+                    } else if (badlandsClimate || isBadlandsFamily(biome)) {
+                        biome = chooseMesaBiome(altM, slope, treeMoisture, precip, seasonalPrecip, edgePattern);
                     } else {
                         biome = hasSnow ? FROZEN_PEAKS : STONY_PEAKS;
                     }
@@ -347,6 +424,29 @@ public final class BiomeClassifier {
         }
 
         return STONY_PEAKS;
+    }
+
+    private static short chooseMesaBiome(float altM, float slope, float treeMoisture,
+                                         float precip, boolean seasonalPrecip, float pattern) {
+        float dryErodedShare = clamp01((0.34f - treeMoisture) / 0.34f);
+        float steepShare = clamp01((slope - 0.72f) / 0.35f);
+        if (pattern < Math.max(0.30f * dryErodedShare, 0.55f * steepShare)) {
+            return ERODED_BADLANDS;
+        }
+
+        float woodedShare = clamp01((treeMoisture - 0.28f) / 0.34f)
+                * clamp01((precip - 160f) / 340f)
+                * clamp01((altM - 350f) / 900f)
+                * (seasonalPrecip ? 0.55f : 1.0f);
+        return mix(BADLANDS, WOODED_BADLANDS, 0.35f * woodedShare, pattern);
+    }
+
+    private static boolean isBadlandsFamily(short biome) {
+        return biome == BADLANDS || biome == ERODED_BADLANDS || biome == WOODED_BADLANDS;
+    }
+
+    private static short mix(short first, short second, float secondShare, float pattern) {
+        return pattern < clamp01(secondShare) ? second : first;
     }
 
     private static float clamp01(float value) {

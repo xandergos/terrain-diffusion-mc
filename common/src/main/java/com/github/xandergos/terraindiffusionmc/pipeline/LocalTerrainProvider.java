@@ -293,7 +293,8 @@ public final class LocalTerrainProvider {
         float[] elevSmooth = cropFlat(elevUp, cropI1,     cropJ1,     H,   W,   nH * scale, nW * scale);
         float[] elevPadded = cropFlat(elevUp, cropI1 - 1, cropJ1 - 1, H+2, W+2, nH * scale, nW * scale);
 
-        // Upsample climate (4, nH, nW) → (4, H, W)
+        // Upsample all available climate channels. Current pipeline emits 5 channels:
+        // temperature, temperature seasonality, precipitation, precipitation variability, beta.
         float[] climate = upsampleClimate(climateNativeFlat, nH, nW, cropI1, cropJ1, H, W, scale, nH * scale, nW * scale);
 
         float[] elevOut = addElevationNoise(elevSmooth, elevPadded, i1, j1, H, W, pixelSizeM);
@@ -356,11 +357,16 @@ public final class LocalTerrainProvider {
                                             int cropI1, int cropJ1, int H, int W,
                                             int scale, int upH, int upW) {
         if (climNative == null) return null;
-        float[] result = new float[4 * H * W];
-        for (int ch = 0; ch < 4; ch++) {
+
+        int nativeArea = nH * nW;
+        if (nativeArea <= 0 || climNative.length < 4 * nativeArea) return null;
+
+        int channels = Math.min(5, climNative.length / nativeArea);
+        float[] result = new float[channels * H * W];
+        for (int ch = 0; ch < channels; ch++) {
             float[][] chNative = new float[nH][nW];
             for (int r = 0; r < nH; r++)
-                System.arraycopy(climNative, ch * nH * nW + r * nW, chNative[r], 0, nW);
+                System.arraycopy(climNative, ch * nativeArea + r * nW, chNative[r], 0, nW);
             float[][] chUp = LaplacianUtils.bilinearResize(chNative, upH, upW);
             for (int r = 0; r < H; r++)
                 for (int c = 0; c < W; c++)

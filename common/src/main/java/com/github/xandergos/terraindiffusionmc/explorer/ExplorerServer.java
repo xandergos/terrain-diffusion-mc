@@ -465,7 +465,12 @@ public final class ExplorerServer {
         float[] elevPadded = out[0];
         float[] climatePadded = out[1];
         float[] elev = new float[H * W];
-        float[] climate = climatePadded != null ? new float[4 * H * W] : null;
+        float[] climate = null;
+        int climateChannels = 0;
+        if (climatePadded != null) {
+            climateChannels = Math.min(5, climatePadded.length / (pH * pW));
+            climate = climateChannels >= 4 ? new float[climateChannels * H * W] : null;
+        }
 
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
@@ -476,7 +481,7 @@ public final class ExplorerServer {
         }
 
         if (climate != null) {
-            for (int ch = 0; ch < 4; ch++) {
+            for (int ch = 0; ch < climateChannels; ch++) {
                 int dstBase = ch * H * W;
                 int srcBase = ch * pH * pW;
                 for (int r = 0; r < H; r++) {
@@ -628,9 +633,6 @@ public final class ExplorerServer {
             case BiomePalette.SMALL_END_ISLANDS: return 0xB8B36B;
             case BiomePalette.END_BARRENS: return 0x9E9A5D;
             case BiomePalette.PALE_GARDEN: return 0xC7C7B0;
-            case BiomePalette.FOREST_SPARSE: return 0x4E8E4E;
-            case BiomePalette.TAIGA_SPARSE: return 0x4D6B61;
-            case BiomePalette.SNOWY_TAIGA_SPARSE: return 0xC8E8E8;
             case BiomePalette.PLAINS:
             default: return 0x8DB360;
         }
