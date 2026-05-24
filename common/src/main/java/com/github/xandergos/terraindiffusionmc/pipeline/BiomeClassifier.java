@@ -283,7 +283,8 @@ public final class BiomeClassifier {
                         } else if (badlandsClimate) {
                             biome = chooseMesaBiome(altM, slope, treeMoisture, precip, seasonalPrecip, edgePattern);
                         } else if ((warm || hot) && (veryDry || dry || semiDry)) {
-                            biome = highland ? SAVANNA_PLATEAU : mix(DESERT, SAVANNA, 0.18f, finePattern);
+                            biome = chooseWarmDryOpenTransition(altM, temp, precip, treeMoisture, slope,
+                                    edgePattern, finePattern, seasonalPrecip);
                         } else if ((cool || cold) && (dry || semiDry) && treeMoisture < 0.38f) {
                             biome = hasSnow ? SNOWY_PLAINS : PLAINS;
                         } else {
@@ -353,7 +354,8 @@ public final class BiomeClassifier {
                             else biome = SPARSE_JUNGLE;
                         } else if (warm) {
                             if (semiDry && highland && !slopeMedium && !seasonalPrecip) biome = WOODED_BADLANDS;
-                            else if (semiDry && seasonalPrecip) biome = slopeMedium ? WINDSWEPT_SAVANNA : (highland ? SAVANNA_PLATEAU : SAVANNA);
+                            else if (semiDry && seasonalPrecip) biome = chooseWarmDryOpenTransition(altM, temp, precip,
+                                    treeMoisture, slope, edgePattern, finePattern, true);
                             else if (veryMoist && lowland) biome = MANGROVE_SWAMP;
                             else if (treesForest && !slopeMedium) biome = mix(SAVANNA, FOREST, forestShare, edgePattern);
                             else biome = SAVANNA;
@@ -421,283 +423,248 @@ public final class BiomeClassifier {
                 }
 
                 biome = adjustColdHighlandBiome(biome, altM, temp, precip, slope, hasSnow, alpinePressure);
+                biome = diversifyOpenPlainBiome(biome, altM, temp, precip, treeMoisture, effTreeMoisture,
+                        pCV, tSeason, slope, hasSnow, edgePattern, finePattern, alpinePressure);
+                biome = softenWarmDryHillTransitions(biome, altM, temp, precip, treeMoisture, slope,
+                        edgePattern, finePattern, pCV);
 
                 out[idx] = biome;
             }
         }
-
-        applyDryClimateTransitions(out, elev, climate, slopeRatio, H, W, i0, j0);
         return out;
     }
 
 
-    private static void applyDryClimateTransitions(short[] biomes, float[] elev, float[] climate,
-                                                   float[] slopeRatio, int H, int W,
-                                                   int i0, int j0) {
-        // Second pass over already-classified biomes. This is not a hard 1-pixel outline pass:
-        // it reads a small neighborhood and the local climate to build broad, ragged dryland
-        // gradients. The intended chain is plains -> savanna/savanna_plateau -> badlands family,
-        // while isolated contacts with wooded/eroded badlands are allowed to remain plains.
-        int area = H * W;
-        if (biomes == null || biomes.length < area || climate == null || climate.length < 4 * area) {
-            return;
-        }
+    private static short chooseWarmDryOpenTransition(float altM, float temp, float precip,
+                                                     float treeMoisture, float slope,
+                                                     float edgePattern, float finePattern,
+                                                     boolean seasonalPrecip) {
+        // Use vanilla hilly transition biomes instead of promoting every warm/dry upland to
+        // savanna_plateau. Keep stony_peaks/frozen_peaks untouched: this helper is only called
+        // for warm/dry open terrain after the peak logic has already run.
+        boolean hilly = altM > 520f || slope > 0.30f;
+        boolean steepHilly = slope > 0.40f;
+        boolean highRolling = altM > 720f && slope > 0.16f && slope < 0.42f;
+        boolean marginalTemperate = temp < 20.5f && precip > 430f && treeMoisture > 0.34f;
 
-        short[] source = biomes.clone();
-        for (int r = 0; r < H; r++) {
-            for (int c = 0; c < W; c++) {
-                int idx = r * W + c;
-                short current = source[idx];
-
-                float temp = climate[idx];
-                float tSeason = climate[area + idx];
-                float precip = Math.max(0f, climate[2 * area + idx]);
-                float pCV = climate[3 * area + idx];
-                float tStd = tSeason / 100f;
-                float tEff = Math.max(0f, temp + 0.5f * tStd);
-                float pet = Math.max(250f, 250f + 25f * tEff + 0.7f * tEff * tEff);
-                float aridity = precip / Math.max(1f, pet);
-                float seasonPenalty = 1f - 0.35f * Math.min(1f, pCV / 100f);
-                float treeMoisture = aridity * seasonPenalty;
-                float altM = elev != null && elev.length > idx ? Math.max(0f, elev[idx]) : 0f;
-                float slope = slopeRatio != null && slopeRatio.length > idx ? slopeRatio[idx] : 0f;
-
-                float nx = j0 + c;
-                float ny = i0 + r;
-                float edgePattern = clamp01(0.5f + 0.5f * EDGE_NOISE.GetNoise(nx, ny));
-                float finePattern = clamp01(0.5f + 0.5f * PATCH_NOISE.GetNoise(nx, ny));
-
-                DryInfluence dry = dryInfluence(source, H, W, r, c);
-
-                if (isOpenPlainLike(current)) {
-                    short transitioned = chooseDryPlainTransition(current, dry, temp, precip,
-                            treeMoisture, pCV, altM, slope, edgePattern, finePattern);
-                    if (transitioned != current) {
-                        biomes[idx] = transitioned;
-                    } else {
-                        biomes[idx] = varyPlainLikeBiome(current, dry, temp, precip,
-                                treeMoisture, pCV, tSeason, altM, slope, edgePattern, finePattern);
-                    }
-                    continue;
-                }
-
-                // Smooth already-dry transition biomes too. Without this, a plains patch can be
-                // converted to savanna while adjacent savanna stays flat and forms another hard ring
-                // against badlands. Keep the rule climate-gated so normal savannas elsewhere do not
-                // all turn into mesa.
-                if (current == SAVANNA || current == SAVANNA_PLATEAU) {
-                    if (dry.badlandsPressure() > 6.0f
-                            && isWarmDryTransitionClimate(temp, precip, treeMoisture, pCV)
-                            && (altM > 260f || slope > 0.34f || dry.coreBadlandsNear > 0)) {
-                        if (treeMoisture < 0.24f && (slope > 0.52f || edgePattern < 0.28f)) {
-                            biomes[idx] = ERODED_BADLANDS;
-                        } else if (current == SAVANNA || finePattern < 0.55f) {
-                            biomes[idx] = WOODED_BADLANDS;
-                        }
-                    } else if (current == SAVANNA && dry.totalPressure() > 7.5f
-                            && (altM > 240f || slope > 0.30f)
-                            && temp > 17f && precip < 760f && treeMoisture < 0.70f
-                            && finePattern < 0.70f) {
-                        biomes[idx] = SAVANNA_PLATEAU;
-                    }
-                }
-            }
-        }
-    }
-
-    private static short chooseDryPlainTransition(short current, DryInfluence dry,
-                                                   float temp, float precip, float treeMoisture,
-                                                   float pCV, float altM, float slope,
-                                                   float edgePattern, float finePattern) {
-        // Plains are allowed beside wooded/eroded badlands when that is the only dry signal.
-        // They are not allowed to form green islands inside desert/core badlands climates.
-        if (dry.hardPressure() <= 0.0f && dry.totalPressure() < 8.5f) {
-            return current;
-        }
-
-        float climateDryness = clamp01((760f - precip) / 520f) * 0.55f
-                + clamp01((0.78f - treeMoisture) / 0.58f) * 0.45f;
-        float warmth = clamp01((temp - 12f) / 12f);
-        float seasonalDryness = clamp01((pCV - 55f) / 70f) * 0.20f;
-        float transitionStrength = dry.totalPressure() * (0.70f + 0.40f * climateDryness + 0.25f * warmth + seasonalDryness);
-
-        // Noise raises or lowers the local threshold, so the transition is patchy and terrain-scale,
-        // not a single clean contour line around the former plains blob.
-        float threshold = 6.2f - 1.4f * climateDryness - 0.8f * warmth + 1.2f * edgePattern;
-        boolean warmDryEnough = isWarmDryTransitionClimate(temp, precip, treeMoisture, pCV);
-        boolean forcedByCoreDry = dry.desertNear + dry.coreBadlandsNear >= 2
-                || dry.hardPressure() > 6.0f
-                || dry.surroundedDryCount >= 12;
-
-        if (!warmDryEnough && !forcedByCoreDry) {
-            return current;
-        }
-        if (transitionStrength < threshold && !forcedByCoreDry) {
-            return current;
-        }
-
-        boolean upland = altM >= 240f || slope >= 0.30f || current == MEADOW;
-        boolean mesaBiased = dry.badlandsPressure() > dry.desertPressure() * 0.85f;
-        boolean veryDry = precip < 330f || treeMoisture < 0.26f;
-        boolean dryMesaClimate = temp >= 19f && precip < 620f && treeMoisture < 0.58f;
-
-        if (mesaBiased && dryMesaClimate) {
-            if (veryDry && (slope > 0.50f || altM > 520f) && finePattern < 0.62f) {
-                return ERODED_BADLANDS;
-            }
-            if ((dry.coreBadlandsNear > 0 || dry.mesaTransitionNear >= 3 || upland)
-                    && finePattern < 0.78f) {
-                return WOODED_BADLANDS;
-            }
-            return upland ? SAVANNA_PLATEAU : SAVANNA;
-        }
-
-        if (dry.desertPressure() > 0.0f || dry.savannaPressure() > 2.5f || forcedByCoreDry) {
-            if (upland || dry.surroundedDryCount >= 8 || current == MEADOW) {
-                return SAVANNA_PLATEAU;
-            }
+        if (!hilly) {
             return SAVANNA;
         }
 
-        return current;
+        if (marginalTemperate && slope > 0.34f && edgePattern < 0.48f) {
+            return WINDSWEPT_FOREST;
+        }
+
+        if (steepHilly || (seasonalPrecip && slope > 0.28f)) {
+            return edgePattern < 0.76f ? WINDSWEPT_SAVANNA : SAVANNA;
+        }
+
+        // Plateaus still exist, but only as caps on true rolling warm uplands, not as the default
+        // replacement for every former plains pixel with a bit of altitude.
+        float plateauShare = 0.16f
+                + 0.22f * clamp01((altM - 720f) / 900f)
+                + 0.10f * clamp01((0.62f - treeMoisture) / 0.42f);
+        if (highRolling && finePattern < Math.min(0.42f, plateauShare)) {
+            return SAVANNA_PLATEAU;
+        }
+
+        if (edgePattern < 0.22f + 0.22f * clamp01((slope - 0.24f) / 0.22f)) {
+            return WINDSWEPT_SAVANNA;
+        }
+
+        return SAVANNA;
     }
 
-    private static short varyPlainLikeBiome(short current, DryInfluence dry,
-                                            float temp, float precip, float treeMoisture,
-                                            float pCV, float tSeason, float altM, float slope,
-                                            float edgePattern, float finePattern) {
-        // Pure plains should not be a single flat biome over huge areas. Use vanilla sub-biomes and
-        // climate-sensible patches only; no custom sparse biome and no fallback-to-hills behavior.
-        if (current == MEADOW) {
-            // Meadows near warm/semi-dry climates are usually a bad transition choice.
-            if (temp > 18f && precip < 760f && treeMoisture < 0.72f && (altM > 200f || slope > 0.22f)) {
-                return finePattern < 0.58f ? SAVANNA_PLATEAU : SAVANNA;
+    private static short softenWarmDryHillTransitions(short biome, float altM, float temp, float precip,
+                                                       float treeMoisture, float slope,
+                                                       float edgePattern, float finePattern, float pCV) {
+        // Final pass for warm/dry hills. This deliberately avoids windswept_hills and
+        // windswept_gravelly_hills because they read as stone/gravel fallbacks in-game.
+        if (biome != SAVANNA && biome != SAVANNA_PLATEAU) {
+            return biome;
+        }
+        if (temp < 15.5f || precip > 1050f || treeMoisture > 0.95f) {
+            return biome;
+        }
+
+        boolean seasonalPrecip = pCV > 80f;
+        boolean truePlateau = altM > 720f && slope > 0.16f && slope < 0.40f;
+        boolean steepTransition = slope > 0.38f || seasonalPrecip && slope > 0.30f;
+        boolean marginalTemperate = temp < 20.5f && precip > 430f && treeMoisture > 0.34f;
+
+        if (biome == SAVANNA_PLATEAU) {
+            if (marginalTemperate && slope > 0.30f && edgePattern < 0.55f) {
+                return WINDSWEPT_FOREST;
             }
-            return current;
+            if (steepTransition) {
+                return WINDSWEPT_SAVANNA;
+            }
+            if (!truePlateau) {
+                return SAVANNA;
+            }
+
+            float keepPlateau = 0.30f
+                    + 0.24f * clamp01((altM - 800f) / 850f)
+                    - 0.14f * clamp01((treeMoisture - 0.52f) / 0.34f);
+            if (finePattern > Math.max(0.18f, keepPlateau)) {
+                return slope > 0.26f ? WINDSWEPT_SAVANNA : SAVANNA;
+            }
+            return SAVANNA_PLATEAU;
         }
 
+        if ((altM > 640f || slope > 0.34f) && edgePattern < 0.28f + 0.24f * clamp01((slope - 0.30f) / 0.24f)) {
+            return marginalTemperate ? WINDSWEPT_FOREST : WINDSWEPT_SAVANNA;
+        }
+
+        return biome;
+    }
+
+
+    private static short diversifyOpenPlainBiome(short biome, float altM, float temp, float precip,
+                                                   float treeMoisture, float effTreeMoisture, float pCV,
+                                                   float tSeason, float slope, boolean hasSnow,
+                                                   float edgePattern, float finePattern, float alpinePressure) {
+        // Plains should mean genuinely open, low-to-mid, temperate terrain. The first classifier
+        // pass is intentionally conservative; this final pass breaks broad vanilla plains sheets
+        // into nearby vanilla climate families without adding custom biomes or stony/gravelly hill fallbacks.
+        if (biome != PLAINS && biome != SUNFLOWER_PLAINS && biome != MEADOW) {
+            return biome;
+        }
+
+        boolean upland = altM > 260f || slope > 0.28f;
+        boolean highland = altM > 850f || alpinePressure > 0.32f;
         boolean stablePrecip = pCV < 55f;
-        boolean lowSlope = slope < 0.30f;
-        boolean lowToMid = altM < 780f;
-        boolean temperatePlain = temp >= 11f && temp <= 22f && precip >= 430f && precip <= 980f
-                && treeMoisture >= 0.32f && treeMoisture <= 0.95f;
-        boolean coolMoistUpland = temp >= 6f && temp <= 15f && precip > 620f
-                && treeMoisture > 0.58f && altM > 220f && slope < 0.48f;
-        boolean flowerable = temp >= 10f && temp <= 19f && precip > 720f
-                && treeMoisture > 0.68f && stablePrecip && lowSlope && lowToMid;
+        boolean seasonalPrecip = pCV > 80f;
+        boolean stableTemp = tSeason < 1000f;
+        boolean cool = temp >= 5f && temp < 12f;
+        boolean cold = temp < 5f;
+        boolean temperate = temp >= 12f && temp < 20f;
+        boolean warm = temp >= 20f && temp < 26f;
+        boolean hot = temp >= 26f;
 
-        // Keep dry-edge influence from creating sunflower/meadow islands right inside the savanna band.
-        boolean dryEdgeNearby = dry.totalPressure() > 4.5f && (temp > 16f || precip < 720f || treeMoisture < 0.72f);
-        if (dryEdgeNearby) {
-            return current;
+        // Keep the previous fix: high/cold open terrain must not remain ordinary plains.
+        if (hasSnow || cold || (highland && temp < 6.5f)) {
+            if (treeMoisture > 0.42f || effTreeMoisture > 0.28f || precip > 420f) {
+                float taigaShare = clamp01((treeMoisture - 0.30f) / 0.55f)
+                        + 0.18f * clamp01((precip - 420f) / 520f);
+                short snowyOpen = (slope > 0.62f && altM > 1100f) ? SNOWY_SLOPES : SNOWY_PLAINS;
+                return mix(snowyOpen, SNOWY_TAIGA, Math.min(0.72f, taigaShare), edgePattern);
+            }
+            return (slope > 0.70f && altM > 1200f) ? SNOWY_SLOPES : SNOWY_PLAINS;
         }
 
-        if (flowerable && finePattern > 0.88f && edgePattern > 0.55f) {
-            return FLOWER_FOREST;
-        }
-
-        if (coolMoistUpland) {
-            float meadowShare = clamp01(0.10f + 0.22f * clamp01((precip - 620f) / 420f)
-                    + 0.18f * clamp01((altM - 220f) / 680f));
-            if (finePattern < meadowShare) {
+        // Meadows are kept, but only in cool/moist uplands. Near dry or warm biomes they were
+        // acting like another green filler, which looked wrong beside desert and badlands.
+        if (biome == MEADOW) {
+            boolean validMeadow = cool && upland && precip > 620f && treeMoisture > 0.58f && slope < 0.55f;
+            if (validMeadow) {
                 return MEADOW;
             }
-        }
-
-        if (temperatePlain && stablePrecip && lowSlope && lowToMid) {
-            float sunflowerShare = 0.08f + 0.14f * clamp01((760f - Math.abs(precip - 620f)) / 760f)
-                    + 0.08f * clamp01((18f - Math.abs(temp - 17f)) / 18f);
-            sunflowerShare = Math.min(0.26f, sunflowerShare);
-            if (edgePattern < sunflowerShare || (current == SUNFLOWER_PLAINS && edgePattern < 0.65f)) {
-                return SUNFLOWER_PLAINS;
+            if ((warm || hot || temp > 17f) && (precip < 760f || treeMoisture < 0.72f || seasonalPrecip)) {
+                return chooseWarmDryOpenTransition(altM, temp, precip, treeMoisture, slope,
+                        edgePattern, finePattern, seasonalPrecip);
             }
+            return treeMoisture > 0.55f ? FOREST : PLAINS;
         }
 
-        // Warm semi-dry plains become sparse savanna patches before they ever touch a hard desert.
-        if (temp >= 18f && precip < 680f && treeMoisture < 0.62f && finePattern < 0.22f) {
-            return (altM > 260f || slope > 0.30f) ? SAVANNA_PLATEAU : SAVANNA;
+        // Warm semi-dry open land should usually be savanna, not plains. This absorbs a large
+        // part of the over-broad plains bands without touching mesa or peak behavior.
+        if ((warm || hot) && (precip < 820f || treeMoisture < 0.76f || seasonalPrecip)) {
+            float savannaShare = 0.45f
+                    + 0.25f * clamp01((24f - Math.abs(temp - 24f)) / 12f)
+                    + 0.22f * clamp01((820f - precip) / 620f)
+                    + 0.18f * clamp01((0.76f - treeMoisture) / 0.56f);
+            if (hot && precip < 330f && treeMoisture < 0.30f && finePattern < 0.42f) {
+                return DESERT;
+            }
+            if (edgePattern < Math.min(0.92f, savannaShare)) {
+                return chooseWarmDryOpenTransition(altM, temp, precip, treeMoisture, slope,
+                        edgePattern, finePattern, seasonalPrecip);
+            }
+            return biome == SUNFLOWER_PLAINS ? PLAINS : biome;
         }
 
-        return current == SUNFLOWER_PLAINS && !temperatePlain ? PLAINS : current;
-    }
+        // The dry side of temperate plains should move toward vanilla savanna/desert instead
+        // of staying as generic green plains over flat terrain.
+        if (temperate && (precip < 540f || treeMoisture < 0.42f || seasonalPrecip)) {
+            float dryOpenShare = 0.28f
+                    + 0.28f * clamp01((18.5f - Math.abs(temp - 18.5f)) / 9f)
+                    + 0.22f * clamp01((540f - precip) / 360f)
+                    + 0.18f * clamp01((0.42f - treeMoisture) / 0.30f);
+            if (temp >= 16f && edgePattern < Math.min(0.78f, dryOpenShare)) {
+                return chooseWarmDryOpenTransition(altM, temp, precip, treeMoisture, slope,
+                        edgePattern, finePattern, seasonalPrecip);
+            }
+            if (temp >= 17f && precip < 260f && treeMoisture < 0.22f && finePattern < 0.30f) {
+                return DESERT;
+            }
+            return biome == SUNFLOWER_PLAINS ? PLAINS : biome;
+        }
 
-    private static DryInfluence dryInfluence(short[] biomes, int H, int W, int r, int c) {
-        DryInfluence result = new DryInfluence();
-        final int radius = 5;
-        for (int dr = -radius; dr <= radius; dr++) {
-            int rr = r + dr;
-            if (rr < 0 || rr >= H) continue;
-            for (int dc = -radius; dc <= radius; dc++) {
-                int cc = c + dc;
-                if ((dr == 0 && dc == 0) || cc < 0 || cc >= W) continue;
+        // Cool open land with enough moisture should drift into taiga patches rather than endless
+        // plains. Beta-on worlds get a little more of this through alpinePressure.
+        if (cool && (treeMoisture > 0.38f || precip > 460f || highland)) {
+            float taigaShare = 0.16f
+                    + 0.34f * clamp01((treeMoisture - 0.34f) / 0.56f)
+                    + 0.22f * clamp01((precip - 460f) / 620f)
+                    + 0.22f * clamp01((altM - 250f) / 900f)
+                    + 0.22f * alpinePressure;
+            if (edgePattern < Math.min(0.78f, taigaShare)) {
+                return TAIGA;
+            }
+            if (upland && precip > 650f && treeMoisture > 0.58f && finePattern < 0.24f) {
+                return MEADOW;
+            }
+            return biome == SUNFLOWER_PLAINS ? PLAINS : biome;
+        }
 
-                int cheb = Math.max(Math.abs(dr), Math.abs(dc));
-                float weight = (radius + 1 - cheb) / (float) radius;
-                if (weight <= 0f) continue;
+        // Temperate plains get vanilla forest/flower/sunflower patches. This is deliberately
+        // climate-gated so plains remain possible, just not dominant everywhere.
+        if (temperate) {
+            if (treeMoisture > 0.92f || precip > 980f) {
+                float forestShare = 0.30f
+                        + 0.36f * clamp01((treeMoisture - 0.80f) / 0.70f)
+                        + 0.22f * clamp01((precip - 850f) / 700f);
+                if (edgePattern < Math.min(0.82f, forestShare)) {
+                    if (stablePrecip && stableTemp && finePattern > 0.82f) {
+                        return FLOWER_FOREST;
+                    }
+                    if (stableTemp && finePattern < 0.22f) {
+                        return BIRCH_FOREST;
+                    }
+                    return FOREST;
+                }
+            } else if (treeMoisture > 0.62f || precip > 700f) {
+                float forestShare = 0.12f
+                        + 0.24f * clamp01((treeMoisture - 0.58f) / 0.44f)
+                        + 0.14f * clamp01((precip - 700f) / 480f);
+                if (finePattern < Math.min(0.46f, forestShare)) {
+                    return stableTemp && edgePattern > 0.62f ? BIRCH_FOREST : FOREST;
+                }
+            }
 
-                short neighbor = biomes[rr * W + cc];
-                boolean near = cheb <= 1;
-                if (neighbor == DESERT) {
-                    result.desertWeight += weight;
-                    if (near) result.desertNear++;
-                    result.surroundedDryCount++;
-                } else if (neighbor == BADLANDS) {
-                    result.coreBadlandsWeight += weight;
-                    if (near) result.coreBadlandsNear++;
-                    result.surroundedDryCount++;
-                } else if (neighbor == ERODED_BADLANDS || neighbor == WOODED_BADLANDS) {
-                    result.mesaTransitionWeight += 0.80f * weight;
-                    if (near) result.mesaTransitionNear++;
-                    result.surroundedDryCount++;
-                } else if (neighbor == SAVANNA || neighbor == SAVANNA_PLATEAU || neighbor == WINDSWEPT_SAVANNA) {
-                    result.savannaWeight += 0.55f * weight;
-                    if (near) result.savannaNear++;
-                    result.surroundedDryCount++;
+            if (stablePrecip && stableTemp && precip > 500f && precip < 930f
+                    && treeMoisture > 0.42f && treeMoisture < 0.92f
+                    && slope < 0.28f && altM < 520f) {
+                float sunflowerShare = 0.10f + 0.12f * clamp01((760f - Math.abs(precip - 640f)) / 760f);
+                if (edgePattern < sunflowerShare || (biome == SUNFLOWER_PLAINS && edgePattern < 0.58f)) {
+                    return SUNFLOWER_PLAINS;
                 }
             }
         }
-        return result;
-    }
 
-    private static boolean isWarmDryTransitionClimate(float temp, float precip, float treeMoisture, float pCV) {
-        return temp >= 15f && (precip < 760f || treeMoisture < 0.72f || pCV > 80f)
-                || temp >= 20f && precip < 900f && treeMoisture < 0.88f;
-    }
-
-    private static final class DryInfluence {
-        float desertWeight;
-        float coreBadlandsWeight;
-        float mesaTransitionWeight;
-        float savannaWeight;
-        int desertNear;
-        int coreBadlandsNear;
-        int mesaTransitionNear;
-        int savannaNear;
-        int surroundedDryCount;
-
-        float desertPressure() {
-            return desertWeight;
+        // Dry/cool or dry/temperate uplands should not remain flat green plains forever. Use
+        // vanilla open transitions, not windswept hills.
+        if ((precip < 430f || treeMoisture < 0.34f) && upland) {
+            if (temp > 15f && finePattern < 0.45f) {
+                return SAVANNA;
+            }
+            if (temp < 8f) {
+                return SNOWY_PLAINS;
+            }
         }
 
-        float badlandsPressure() {
-            return coreBadlandsWeight + mesaTransitionWeight;
-        }
-
-        float savannaPressure() {
-            return savannaWeight;
-        }
-
-        float hardPressure() {
-            return desertWeight + coreBadlandsWeight;
-        }
-
-        float totalPressure() {
-            return desertWeight + coreBadlandsWeight + mesaTransitionWeight + savannaWeight;
-        }
-    }
-
-    private static boolean isOpenPlainLike(short biome) {
-        return biome == PLAINS || biome == SUNFLOWER_PLAINS || biome == MEADOW;
+        return biome;
     }
 
     private static short adjustColdHighlandBiome(short biome, float altM, float temp, float precip,
