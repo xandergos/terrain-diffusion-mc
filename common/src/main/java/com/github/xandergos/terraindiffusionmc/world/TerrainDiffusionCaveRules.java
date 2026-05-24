@@ -10,8 +10,8 @@ import com.github.xandergos.terraindiffusionmc.biome.BiomePalette;
  * reported far enough below the generated surface, where visible cave interiors should use the vanilla cave-biome family.</p>
  */
 public final class TerrainDiffusionCaveRules {
-    private static final int SURFACE_MARGIN = 24;
-    private static final int CAVE_BIOME_MAX_Y = 128;
+    private static final int SURFACE_MARGIN = 10;
+    private static final int CAVE_BIOME_MAX_Y = 192;
     private static final int DEEP_DARK_MAX_Y = -28;
 
     private TerrainDiffusionCaveRules() {}
@@ -30,27 +30,38 @@ public final class TerrainDiffusionCaveRules {
             }
         }
 
-        double broad = valueNoise2d01(x, z, 144, 0x5EED_CA7E);
-        double medium = valueNoise2d01(x, z, 64, 0x51A7_EC0D);
-        double fine = valueNoise2d01(x, z, 28, 0x0D15_EA5E);
-        double cavePatch = 0.56 * broad + 0.30 * medium + 0.14 * fine;
+        double broad = valueNoise2d01(x, z, 176, 0x5EED_CA7E);
+        double medium = valueNoise2d01(x, z, 84, 0x51A7_EC0D);
+        double fine = valueNoise2d01(x, z, 36, 0x0D15_EA5E);
+        double cavePatch = 0.58 * broad + 0.30 * medium + 0.12 * fine;
 
-        double lushScore = cavePatch
-                + (isLushSurface(surfaceBiome) ? 0.20 : 0.0)
-                + (isMoistTemperateSurface(surfaceBiome) ? 0.10 : 0.0)
-                - (isDrySurface(surfaceBiome) ? 0.28 : 0.0)
-                - (isFrozenSurface(surfaceBiome) ? 0.18 : 0.0)
-                + (surfaceY > 92 ? 0.04 : 0.0);
-        if (y >= -30 && y <= 44 && lushScore > 0.72) {
-            return BiomePalette.LUSH_CAVES;
-        }
+        // Lush caves are a biome layer, not a carving rule. Make them common enough to be
+        // discoverable under humid/vegetated terrain while keeping dry, frozen and stony regions
+        // mostly dripstone. Neutral terrain gets occasional lush patches so plains do not become
+        // nothing but dripstone.
+        if (y >= -48 && y <= 80) {
+            double lushThreshold = 0.63;
+            if (isLushSurface(surfaceBiome)) {
+                lushThreshold = 0.46;
+            } else if (isMoistTemperateSurface(surfaceBiome)) {
+                lushThreshold = 0.53;
+            } else if (isNeutralLushCandidate(surfaceBiome)) {
+                lushThreshold = 0.59;
+            }
 
-        double dripstoneScore = (1.0 - cavePatch)
-                + (isDrySurface(surfaceBiome) ? 0.22 : 0.0)
-                + (isStonySurface(surfaceBiome) ? 0.10 : 0.0)
-                - (isLushSurface(surfaceBiome) ? 0.08 : 0.0);
-        if (y >= -54 && y <= 48 && dripstoneScore > 0.70) {
-            return BiomePalette.DRIPSTONE_CAVES;
+            if (isDrySurface(surfaceBiome)) {
+                lushThreshold += 0.30;
+            }
+            if (isFrozenSurface(surfaceBiome) || isStonySurface(surfaceBiome)) {
+                lushThreshold += 0.18;
+            }
+            if (surfaceY > 96 && !isDrySurface(surfaceBiome) && !isFrozenSurface(surfaceBiome)) {
+                lushThreshold -= 0.04;
+            }
+
+            if (cavePatch > lushThreshold) {
+                return BiomePalette.LUSH_CAVES;
+            }
         }
 
         return BiomePalette.DRIPSTONE_CAVES;
@@ -73,7 +84,15 @@ public final class TerrainDiffusionCaveRules {
                 || biome == BiomePalette.BIRCH_FOREST
                 || biome == BiomePalette.OLD_GROWTH_PINE_TAIGA
                 || biome == BiomePalette.OLD_GROWTH_SPRUCE_TAIGA
-                || biome == BiomePalette.TAIGA;
+                || biome == BiomePalette.TAIGA
+                || biome == BiomePalette.WINDSWEPT_FOREST;
+    }
+
+    private static boolean isNeutralLushCandidate(short biome) {
+        return biome == BiomePalette.PLAINS
+                || biome == BiomePalette.SUNFLOWER_PLAINS
+                || biome == BiomePalette.MEADOW
+                || biome == BiomePalette.GROVE;
     }
 
     private static boolean isDrySurface(short biome) {
