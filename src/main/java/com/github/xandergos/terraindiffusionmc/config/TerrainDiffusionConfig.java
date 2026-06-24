@@ -80,9 +80,12 @@ public final class TerrainDiffusionConfig {
         return readFloat("rivers.width", 0.045f);
     }
 
-    /** Depth (metres below sea level) cut at a river's centre-line. */
+    /**
+     * Depth (metres below sea level) cut at a river's centre-line. The mod compresses below-sea
+     * level depth, so ~16 m yields a channel a few blocks deep (deep enough to read as a river).
+     */
     public static float riverDepth() {
-        return readFloat("rivers.depth", 6f);
+        return readFloat("rivers.depth", 16f);
     }
 
     /**
@@ -90,7 +93,7 @@ public final class TerrainDiffusionConfig {
      * level so they hold water; capping the altitude keeps them as valleys rather than deep canyons.
      */
     public static float riverMaxAltitude() {
-        return readFloat("rivers.max_altitude", 48f);
+        return readFloat("rivers.max_altitude", 40f);
     }
 
     /** Region side length in blocks. Must be a positive power of 2 (128, 256, 512, ...). */
