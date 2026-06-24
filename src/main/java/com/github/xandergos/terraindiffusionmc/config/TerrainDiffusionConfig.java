@@ -65,6 +65,34 @@ public final class TerrainDiffusionConfig {
         return readInt("spawn_search.max_size", 128);
     }
 
+    /** Whether to carve winding river channels into the terrain (integration-layer overlay). */
+    public static boolean riversEnabled() {
+        return readBoolean("rivers.enabled", true);
+    }
+
+    /** River-network noise frequency per metre. Lower spreads rivers further apart. */
+    public static float riverFrequency() {
+        return readFloat("rivers.frequency", 0.00035f);
+    }
+
+    /** Half-width of a river channel in noise units. Larger makes rivers wider. */
+    public static float riverWidth() {
+        return readFloat("rivers.width", 0.045f);
+    }
+
+    /** Depth (metres below sea level) cut at a river's centre-line. */
+    public static float riverDepth() {
+        return readFloat("rivers.depth", 6f);
+    }
+
+    /**
+     * Rivers are only carved into terrain below this elevation (metres). Channels reach below sea
+     * level so they hold water; capping the altitude keeps them as valleys rather than deep canyons.
+     */
+    public static float riverMaxAltitude() {
+        return readFloat("rivers.max_altitude", 48f);
+    }
+
     /** Region side length in blocks. Must be a positive power of 2 (128, 256, 512, ...). */
     public static int tileSize() {
         int configuredTileSize = readInt("tile_size", DEFAULT_TILE_SIZE);
@@ -148,6 +176,17 @@ public final class TerrainDiffusionConfig {
             return Integer.parseInt(value);
         } catch (NumberFormatException e) {
             System.err.println("Invalid int for " + key + ": " + value + ", using default " + defaultValue);
+            return defaultValue;
+        }
+    }
+
+    private static float readFloat(String key, float defaultValue) {
+        String value = PROPERTIES.getProperty(key);
+        if (value == null) return defaultValue;
+        try {
+            return Float.parseFloat(value.trim());
+        } catch (NumberFormatException e) {
+            System.err.println("Invalid float for " + key + ": " + value + ", using default " + defaultValue);
             return defaultValue;
         }
     }
