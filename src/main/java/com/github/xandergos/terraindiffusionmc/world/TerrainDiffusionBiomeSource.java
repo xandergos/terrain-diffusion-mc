@@ -75,6 +75,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                     entry((short) 44, this.biomeLookup.getOrThrow(BiomeKeys.OCEAN)),
                     entry((short) 46, this.biomeLookup.getOrThrow(BiomeKeys.COLD_OCEAN)),
                     entry((short) 48, this.biomeLookup.getOrThrow(BiomeKeys.FROZEN_OCEAN)),
+                    entry((short) 7, this.biomeLookup.getOrThrow(BiomeKeys.RIVER)),
+                    entry((short) 11, this.biomeLookup.getOrThrow(BiomeKeys.FROZEN_RIVER)),
                     entry((short) 108, this.biomeLookup.getOrThrow(FOREST_SPARSE)),
                     entry((short) 115, this.biomeLookup.getOrThrow(TAIGA_SPARSE)),
                     entry((short) 116, this.biomeLookup.getOrThrow(SNOWY_TAIGA_SPARSE))
