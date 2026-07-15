@@ -67,12 +67,29 @@ validate_model=true
 # Port for the local terrain explorer web UI (/td-explore).
 explorer.port=19801
 
+# Optional startup override for current world scale (1-6).
+# Applies only when initializing a world without a saved scale.
+# Clients also use it as the new-world UI value. Existing worlds always keep their saved scale.
+# world.current_scale=6
+
 # Spawn search: coarse-pixel region sizes for finding a land spawn near (0, 0).
 # Starts at initial_size x initial_size and expands by 8 each step up to max_size x max_size.
 # Each coarse pixel covers a large area (hundreds of blocks), so 16–128 is typically sufficient.
 spawn_search.initial_size=16
 spawn_search.max_size=128
 ```
+
+Current world scale can be overridden before Minecraft starts. Precedence is JVM system property, environment variable, then `world.current_scale` from the properties file:
+
+```bash
+java -Dterrain-diffusion-mc.current-scale=4 ...
+# or
+TERRAIN_DIFFUSION_MC_CURRENT_SCALE=4 ./gradlew runClient
+```
+
+Supported values are integers from `1` to `6`. A startup override applies only when initializing a world without a saved scale. For a newly created dedicated-server Terrain Diffusion world, it also selects the matching world height. On a client, it initializes the world-creation scale field, but the player's selection takes precedence. Existing dedicated-server and single-player worlds always keep their saved scale regardless of startup overrides. Without an override, new worlds use the original default of `2`. Mod integrations can call `WorldScaleManager.setCurrentScale(ServerWorld, int)` to explicitly update and persist the runtime scale of a loaded world.
+
+Changing scale after terrain has generated can create seams between old and new chunks. A loaded world's dimension height cannot be changed safely at runtime, so select the intended scale before creating the world.
 
 ### Per-world settings
 
