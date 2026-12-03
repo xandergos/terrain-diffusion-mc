@@ -24,6 +24,7 @@ public class TerrainDiffusionMc implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> TerrainDiffusionLifecycle.onServerStarting());
         ServerWorldEvents.LOAD.register((server, world) -> TerrainDiffusionLifecycle.onWorldLoad(world));
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> TerrainDiffusionLifecycle.onServerStopping());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> TerrainDiffusionLifecycle.onServerStopped());
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> TerrainDiffusionLifecycle.registerCommands(dispatcher));
     }
 }

@@ -17,7 +17,7 @@ ext {
             cuda   : [taskSuffix: 'Cuda', propertyName: 'useCuda', displayName: 'CUDA', runtimeName: 'CUDA'],
             cpu    : [taskSuffix: 'Cpu', propertyName: 'useCpu', displayName: 'CPU', runtimeName: 'CPU/CoreML']
     ]
-    terrainDiffusionOnnxRuntimeVersion = '1.20.0'
+    terrainDiffusionOnnxRuntimeVersion = '1.21.1'
     terrainDiffusionOnnxDmlVersion = '1.0'
     terrainDiffusionLocalDmlMavenRepo = rootProject.file('.gradle/terrain-diffusion-local-maven')
 

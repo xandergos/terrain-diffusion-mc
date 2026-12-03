@@ -9,6 +9,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 import org.slf4j.Logger;
@@ -28,6 +29,7 @@ public class TerrainDiffusionMc {
         NeoForge.EVENT_BUS.addListener(this::onServerStarting);
         NeoForge.EVENT_BUS.addListener(this::onLevelLoad);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(this::onServerStopped);
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
     }
 
@@ -51,6 +53,10 @@ public class TerrainDiffusionMc {
 
     private void onServerStopping(ServerStoppingEvent event) {
         TerrainDiffusionLifecycle.onServerStopping();
+    }
+
+    private void onServerStopped(ServerStoppedEvent event) {
+        TerrainDiffusionLifecycle.onServerStopped();
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {

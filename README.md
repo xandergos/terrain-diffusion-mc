@@ -63,6 +63,12 @@ inference.device=gpu
 # faster generation.
 inference.offload_models=true
 
+# macOS (CoreML) only: keep the compiled Core ML models in
+# terrain-diffusion-models/coreml-cache (about 2 GB) and reuse them, instead of compiling
+# every model again in the temporary folder each time the pipeline switches models.
+# Set to false to compile in the temporary folder as before.
+inference.coreml_model_cache=true
+
 # Validate SHA-256 for pre-existing files in .minecraft/terrain-diffusion-models.
 # Set to false if you want to provide custom models/config files without hash checks.
 validate_model=true
