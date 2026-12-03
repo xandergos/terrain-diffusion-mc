@@ -7,16 +7,23 @@ import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.FloatBuffer;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Thin wrapper around ONNX Runtime with aggressive VRAM optimization.
@@ -30,6 +37,9 @@ public final class OnnxModel implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(OnnxModel.class);
     private static final String OPTIMIZED_MODELS_DIR_NAME = "onnx-cache";
+    private static final String COREML_CACHE_DIR_NAME = "coreml-cache";
+    private static final boolean IS_MACOS =
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("mac");
 
     private static volatile String resolvedInferenceProvider = null;
     private static final AtomicBoolean providerLoggedOnce = new AtomicBoolean(false);
@@ -37,6 +47,8 @@ public final class OnnxModel implements AutoCloseable {
     private static final AtomicBoolean cudaWarnLoggedOnce = new AtomicBoolean(false);
     private static final AtomicBoolean dmlWarnLoggedOnce = new AtomicBoolean(false);
     private static final AtomicBoolean noGpuWarnLoggedOnce = new AtomicBoolean(false);
+    private static final AtomicBoolean coremlCacheLoggedOnce = new AtomicBoolean(false);
+    private static final AtomicBoolean coremlCacheWarnLoggedOnce = new AtomicBoolean(false);
 
     // GPU slot: when offload_models=true, only one session is alive at a time.
     private static final Object GPU_SLOT_LOCK = new Object();
@@ -48,6 +60,8 @@ public final class OnnxModel implements AutoCloseable {
     private final String name;
     private OrtSession cpuSession;    // non-null in CPU-only mode
     private OrtSession gpuSession;    // non-null when offload_models=false
+    // macOS only: where CoreML keeps this model's compiled Core ML models (see addCoreMLProvider).
+    private final Path coremlCacheDirectory;
 
     private static final class OptimizedModelLoadResult {
         private final byte[] modelBytes;
@@ -68,6 +82,12 @@ public final class OnnxModel implements AutoCloseable {
             this.env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR);
             byte[] sourceModelBytes = Files.readAllBytes(modelFilePath);
             OptimizedModelLoadResult initialOptimizedModelLoadResult = optimizeModelAtRuntime(sourceModelBytes, false);
+            this.coremlCacheDirectory = IS_MACOS
+                    ? resolveCoreMLCacheDirectory(initialOptimizedModelLoadResult.optimizedModelPath)
+                    : null;
+            if (coremlCacheDirectory != null && TerrainDiffusionConfig.coremlModelCache()) {
+                deleteStaleCoreMLCaches(coremlCacheDirectory);
+            }
             byte[] loadedModelBytes;
             try {
                 initializeModelSession(initialOptimizedModelLoadResult.modelBytes, start);
@@ -160,7 +180,7 @@ public final class OnnxModel implements AutoCloseable {
         if (!TerrainDiffusionConfig.offloadModels()) {
             OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions();
             sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-            addGpuProvider(sessionOptions);
+            addGpuProvider(sessionOptions, coremlCacheDirectory);
             if ("CoreML".equals(resolvedInferenceProvider)) {
                 throw new OrtException(
                         "inference.offload_models=false is not supported with CoreML. " +
@@ -207,6 +227,54 @@ public final class OnnxModel implements AutoCloseable {
         String optimizedFileName = name + "-" + runtimeVersionTag + "-" + sourceModelHashPrefix + ".onnx";
         return ModelAssetManager.resolveAssetPath(OPTIMIZED_MODELS_DIR_NAME)
                 .resolve(optimizedFileName);
+    }
+
+    /**
+     * Resolves this model's CoreML cache directory: the optimized model's file name (model name
+     * and source hash) plus the native ONNX Runtime version, so that a new model or runtime never
+     * loads Core ML models compiled for another one. ONNX Runtime does not check this itself.
+     * The version comes from the native library because the jar's package version reads
+     * "unknown" inside the mod jar.
+     */
+    private Path resolveCoreMLCacheDirectory(Path optimizedModelPath) {
+        String optimizedFileName = optimizedModelPath.getFileName().toString();
+        String stem = optimizedFileName.endsWith(".onnx")
+                ? optimizedFileName.substring(0, optimizedFileName.length() - ".onnx".length())
+                : optimizedFileName;
+        return ModelAssetManager.resolveAssetPath(COREML_CACHE_DIR_NAME)
+                .resolve(stem + "-ort" + env.getVersion());
+    }
+
+    /**
+     * Deletes this model's CoreML caches for other model files or ONNX Runtime versions, which
+     * would otherwise stay behind (about 2 GB for the three models) after every update.
+     */
+    private void deleteStaleCoreMLCaches(Path currentCacheDirectory) {
+        Path cacheRoot = currentCacheDirectory.getParent();
+        if (cacheRoot == null || !Files.isDirectory(cacheRoot)) return;
+        String prefix = name + "-";
+        String currentName = currentCacheDirectory.getFileName().toString();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(cacheRoot)) {
+            for (Path entry : entries) {
+                String entryName = entry.getFileName().toString();
+                if (entryName.startsWith(prefix) && !entryName.equals(currentName) && Files.isDirectory(entry)) {
+                    deleteRecursively(entry);
+                    LOG.info("Removed old CoreML cache '{}'", entryName);
+                }
+            }
+        } catch (IOException e) {
+            LOG.warn("Failed to remove old CoreML caches for '{}': {}", name, e.getMessage());
+        }
+    }
+
+    private static void deleteRecursively(Path root) throws IOException {
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(root)) {
+            paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        }
+        for (Path path : paths) {
+            Files.deleteIfExists(path);
+        }
     }
 
     /**
@@ -286,7 +354,7 @@ public final class OnnxModel implements AutoCloseable {
         try {
             OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-            addGpuProvider(opts);
+            addGpuProvider(opts, coremlCacheDirectory);
             activeGpuSession = env.createSession(optimizedModelBytes, opts);
             gpuSlotHolder = this;
             LOG.debug("GPU session ready for '{}'", name);
@@ -295,7 +363,7 @@ public final class OnnxModel implements AutoCloseable {
         }
     }
 
-    private static void addGpuProvider(OrtSession.SessionOptions opts) throws OrtException {
+    private static void addGpuProvider(OrtSession.SessionOptions opts, Path coremlCacheDirectory) throws OrtException {
         boolean gpuRequired = "gpu".equals(TerrainDiffusionConfig.inferenceDevice());
         boolean added = false;
 
@@ -332,9 +400,7 @@ public final class OnnxModel implements AutoCloseable {
 
         if (!added) {
             try {
-                // ENABLE_ON_SUBGRAPH: allow CoreML to handle partial graphs with CPU fallback
-                // for unsupported ops, maximising GPU utilisation without requiring full-graph support.
-                opts.addCoreML(EnumSet.of(CoreMLFlags.ENABLE_ON_SUBGRAPH));
+                addCoreMLProvider(opts, coremlCacheDirectory);
                 added = true;
                 setResolvedProviderOnce("CoreML");
             } catch (Throwable t) {
@@ -355,6 +421,39 @@ public final class OnnxModel implements AutoCloseable {
                 LOG.warn("No GPU provider loaded. Check drivers and that the mod jar is the GPU build.");
             }
         }
+    }
+
+    /**
+     * Adds CoreML with ENABLE_ON_SUBGRAPH: CoreML handles partial graphs with CPU fallback for
+     * unsupported ops, maximising GPU utilisation without requiring full-graph support.
+     *
+     * <p>Each new CoreML session converts every CoreML partition of the graph to a Core ML model
+     * and compiles it, and with offload_models=true a session is created at every model swap.
+     * With inference.coreml_model_cache, CoreML keeps the compiled models in
+     * {@code cacheDirectory} (the ModelCacheDirectory option, ONNX Runtime 1.21+) and later
+     * sessions load them from there. Without it they are compiled again each time, in the
+     * temporary directory.
+     */
+    private static void addCoreMLProvider(OrtSession.SessionOptions opts, Path cacheDirectory) throws OrtException {
+        if (cacheDirectory != null && TerrainDiffusionConfig.coremlModelCache()) {
+            try {
+                Files.createDirectories(cacheDirectory);
+                Map<String, String> coremlOptions = new LinkedHashMap<>();
+                coremlOptions.put("EnableOnSubgraphs", "1"); // same as CoreMLFlags.ENABLE_ON_SUBGRAPH
+                coremlOptions.put("ModelCacheDirectory", cacheDirectory.toAbsolutePath().toString());
+                opts.addCoreML(coremlOptions);
+                if (coremlCacheLoggedOnce.compareAndSet(false, true)) {
+                    LOG.info("CoreML compiled-model cache: {}", cacheDirectory.getParent());
+                }
+                return;
+            } catch (IOException e) {
+                if (coremlCacheWarnLoggedOnce.compareAndSet(false, true)) {
+                    LOG.warn("CoreML compiled-model cache unavailable, compiling in the temporary directory: {}",
+                            e.getMessage());
+                }
+            }
+        }
+        opts.addCoreML(EnumSet.of(CoreMLFlags.ENABLE_ON_SUBGRAPH));
     }
 
     private static float[] runWithSession(OrtSession session, Object[][] inputs) {

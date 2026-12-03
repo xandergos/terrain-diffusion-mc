@@ -14,6 +14,7 @@ public final class TerrainDiffusionConfig {
     private static final Properties PROPERTIES = new Properties();
     private static final String BUILD_VARIANT = readBuildVariant();
     private static final boolean DEFAULT_OFFLOAD_MODELS = true;
+    private static final boolean DEFAULT_COREML_MODEL_CACHE = true;
     private static final boolean DEFAULT_VALIDATE_MODEL = true;
     private static final int DEFAULT_EXPLORER_PORT = 19801;
     private static final int DEFAULT_TILE_SIZE = 256;
@@ -43,6 +44,15 @@ public final class TerrainDiffusionConfig {
     /** Whether to offload inactive models from VRAM between pipeline stages. */
     public static boolean offloadModels() {
         return readBoolean("inference.offload_models", DEFAULT_OFFLOAD_MODELS);
+    }
+
+    /**
+     * macOS (CoreML): keep the compiled Core ML models in the model directory and reuse them
+     * across sessions, instead of compiling them again in the temporary directory every time a
+     * session is created.
+     */
+    public static boolean coremlModelCache() {
+        return readBoolean("inference.coreml_model_cache", DEFAULT_COREML_MODEL_CACHE);
     }
 
     /** TCP port for the local terrain explorer HTTP server. */
