@@ -379,8 +379,12 @@ public final class OnnxModel implements AutoCloseable {
         }
     }
 
-    @Override
-    public void close() {
+    /**
+     * Closes the GPU session this model holds through the shared slot and keeps the model
+     * loaded: the next inference creates a new session. A CoreML session that is never closed
+     * leaves its Core ML models in the temporary directory.
+     */
+    public void releaseGpuSession() {
         synchronized (GPU_SLOT_LOCK) {
             if (gpuSlotHolder == this && activeGpuSession != null) {
                 try { activeGpuSession.close(); } catch (OrtException ignored) {}
@@ -388,6 +392,11 @@ public final class OnnxModel implements AutoCloseable {
                 gpuSlotHolder = null;
             }
         }
+    }
+
+    @Override
+    public void close() {
+        releaseGpuSession();
         if (cpuSession != null) {
             try { cpuSession.close(); } catch (OrtException ignored) {}
             cpuSession = null;

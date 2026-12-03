@@ -95,6 +95,18 @@ public final class PipelineModels implements AutoCloseable {
     public OnnxModel getBaseModel() { return baseModel; }
     public OnnxModel getDecoderModel() { return decoderModel; }
 
+    /**
+     * Closes the GPU sessions of the loaded models without unloading them. The next inference
+     * creates new sessions.
+     */
+    public static void releaseGpuSessions() {
+        PipelineModels models = INSTANCE;
+        if (models == null) return;
+        models.coarseModel.releaseGpuSession();
+        models.baseModel.releaseGpuSession();
+        models.decoderModel.releaseGpuSession();
+    }
+
     @Override
     public synchronized void close() {
         if (INSTANCE != this) return;

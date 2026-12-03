@@ -105,6 +105,15 @@ public final class TerrainDiffusionLifecycle {
     }
 
     /**
+     * Called by each loader once the server has stopped. Closes the GPU sessions, which ONNX
+     * Runtime only cleans up on close: with CoreML, a session still open when the game exits
+     * leaves its Core ML models in the temporary directory.
+     */
+    public static void onServerStopped() {
+        PipelineModels.releaseGpuSessions();
+    }
+
+    /**
      * Registers common server commands on the loader-provided command dispatcher.
      */
     public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
