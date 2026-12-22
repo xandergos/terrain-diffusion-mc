@@ -1,7 +1,6 @@
 package com.github.xandergos.terraindiffusionmc.pipeline;
 
 import ai.onnxruntime.*;
-import ai.onnxruntime.providers.CoreMLFlags;
 import ai.onnxruntime.providers.OrtCUDAProviderOptions;
 import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import org.slf4j.Logger;
@@ -13,7 +12,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,6 +28,7 @@ public final class OnnxModel implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(OnnxModel.class);
     private static final String OPTIMIZED_MODELS_DIR_NAME = "onnx-cache";
+    private static final String COREML_CACHE_DIR_NAME = "coreml-cache";
 
     private static volatile String resolvedInferenceProvider = null;
     private static final AtomicBoolean providerLoggedOnce = new AtomicBoolean(false);
@@ -42,12 +41,16 @@ public final class OnnxModel implements AutoCloseable {
     private static final Object GPU_SLOT_LOCK = new Object();
     private static OnnxModel gpuSlotHolder = null;
     private static OrtSession activeGpuSession = null;
+    private static OrtSession.SessionOptions activeGpuSessionOptions = null;
 
     private final OrtEnvironment env;
     private final byte[] optimizedModelBytes;
+    private final Path coremlCacheDir;
     private final String name;
     private OrtSession cpuSession;    // non-null in CPU-only mode
+    private OrtSession.SessionOptions cpuSessionOptions;
     private OrtSession gpuSession;    // non-null when offload_models=false
+    private OrtSession.SessionOptions gpuSessionOptions;
 
     private static final class OptimizedModelLoadResult {
         private final byte[] modelBytes;
@@ -67,7 +70,9 @@ public final class OnnxModel implements AutoCloseable {
             long start = System.currentTimeMillis();
             this.env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR);
             byte[] sourceModelBytes = Files.readAllBytes(modelFilePath);
-            OptimizedModelLoadResult initialOptimizedModelLoadResult = optimizeModelAtRuntime(sourceModelBytes, false);
+            String modelCacheKey = buildModelCacheKey(sourceModelBytes);
+            this.coremlCacheDir = resolveCoreMLCacheDir(modelCacheKey);
+            OptimizedModelLoadResult initialOptimizedModelLoadResult = optimizeModelAtRuntime(sourceModelBytes, modelCacheKey, false);
             byte[] loadedModelBytes;
             try {
                 initializeModelSession(initialOptimizedModelLoadResult.modelBytes, start);
@@ -80,7 +85,7 @@ public final class OnnxModel implements AutoCloseable {
                 LOG.warn("Cached optimized ONNX model '{}' failed to load. Rebuilding cache: {}",
                         name, initialLoadException.getMessage());
                 deleteOptimizedCacheFile(initialOptimizedModelLoadResult.optimizedModelPath);
-                OptimizedModelLoadResult rebuiltOptimizedModelLoadResult = optimizeModelAtRuntime(sourceModelBytes, true);
+                OptimizedModelLoadResult rebuiltOptimizedModelLoadResult = optimizeModelAtRuntime(sourceModelBytes, modelCacheKey, true);
                 initializeModelSession(rebuiltOptimizedModelLoadResult.modelBytes, start);
                 loadedModelBytes = rebuiltOptimizedModelLoadResult.modelBytes;
             }
@@ -94,8 +99,8 @@ public final class OnnxModel implements AutoCloseable {
      * Optimizes model bytes and caches the optimized file in the config directory.
      * Falls back to the source model bytes if optimization or cache I/O fails.
      */
-    private OptimizedModelLoadResult optimizeModelAtRuntime(byte[] sourceModelBytes, boolean forceRebuildFromSource) {
-        Path optimizedModelPath = resolveOptimizedModelPath(sourceModelBytes);
+    private OptimizedModelLoadResult optimizeModelAtRuntime(byte[] sourceModelBytes, String modelCacheKey, boolean forceRebuildFromSource) {
+        Path optimizedModelPath = resolveOptimizedModelPath(modelCacheKey);
         try {
             if (!forceRebuildFromSource && Files.exists(optimizedModelPath)) {
                 byte[] cachedOptimizedModelBytes = Files.readAllBytes(optimizedModelPath);
@@ -105,11 +110,12 @@ public final class OnnxModel implements AutoCloseable {
             Files.createDirectories(optimizedModelPath.getParent());
             Path temporaryOptimizedModelPath = optimizedModelPath.resolveSibling(optimizedModelPath.getFileName() + ".tmp");
             Files.deleteIfExists(temporaryOptimizedModelPath);
-            OrtSession.SessionOptions optimizationOptions = new OrtSession.SessionOptions();
-            optimizationOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT);
-            optimizationOptions.setOptimizedModelFilePath(temporaryOptimizedModelPath.toAbsolutePath().toString());
-            try (OrtSession ignored = env.createSession(sourceModelBytes, optimizationOptions)) {
-                // Session creation materializes the optimized model on disk.
+            try (OrtSession.SessionOptions optimizationOptions = new OrtSession.SessionOptions()) {
+                optimizationOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT);
+                optimizationOptions.setOptimizedModelFilePath(temporaryOptimizedModelPath.toAbsolutePath().toString());
+                try (OrtSession ignored = env.createSession(sourceModelBytes, optimizationOptions)) {
+                    // Session creation materializes the optimized model on disk.
+                }
             }
             byte[] optimizedModelBytesFromDisk = Files.readAllBytes(temporaryOptimizedModelPath);
             Files.move(
@@ -149,9 +155,16 @@ public final class OnnxModel implements AutoCloseable {
     private void initializeModelSession(byte[] modelBytes, long startMillis) throws OrtException {
         if ("cpu".equals(TerrainDiffusionConfig.inferenceDevice())) {
             OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions();
-            sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-            this.cpuSession = env.createSession(modelBytes, sessionOptions);
+            try {
+                sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                this.cpuSession = env.createSession(modelBytes, sessionOptions);
+                this.cpuSessionOptions = sessionOptions;
+            } catch (Throwable t) {
+                closeOptionsQuietly(sessionOptions);
+                throw t;
+            }
             this.gpuSession = null;
+            this.gpuSessionOptions = null;
             setResolvedProviderOnce("CPU");
             LOG.info("ONNX model '{}' loaded on CPU ({} KB) in {} ms",
                     name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
@@ -159,21 +172,30 @@ public final class OnnxModel implements AutoCloseable {
         }
         if (!TerrainDiffusionConfig.offloadModels()) {
             OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions();
-            sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-            addGpuProvider(sessionOptions);
-            if ("CoreML".equals(resolvedInferenceProvider)) {
-                throw new OrtException(
-                        "inference.offload_models=false is not supported with CoreML. " +
-                        "Set inference.offload_models=true in terrain-diffusion-mc.properties.");
+            try {
+                sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                addGpuProvider(sessionOptions, coremlCacheDir);
+                if ("CoreML".equals(resolvedInferenceProvider)) {
+                    throw new OrtException(
+                            "inference.offload_models=false is not supported with CoreML. " +
+                            "Set inference.offload_models=true in terrain-diffusion-mc.properties.");
+                }
+                this.gpuSession = env.createSession(modelBytes, sessionOptions);
+                this.gpuSessionOptions = sessionOptions;
+            } catch (Throwable t) {
+                closeOptionsQuietly(sessionOptions);
+                throw t;
             }
-            this.gpuSession = env.createSession(modelBytes, sessionOptions);
             this.cpuSession = null;
+            this.cpuSessionOptions = null;
             LOG.info("ONNX model '{}' loaded on GPU ({} KB) in {} ms",
                     name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
             return;
         }
         this.cpuSession = null;
+        this.cpuSessionOptions = null;
         this.gpuSession = null;
+        this.gpuSessionOptions = null;
         LOG.info("ONNX model '{}' bytes cached in CPU RAM ({} KB) in {} ms",
                 name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
     }
@@ -183,9 +205,26 @@ public final class OnnxModel implements AutoCloseable {
             try { cpuSession.close(); } catch (OrtException ignored) {}
             cpuSession = null;
         }
+        if (cpuSessionOptions != null) {
+            closeOptionsQuietly(cpuSessionOptions);
+            cpuSessionOptions = null;
+        }
         if (gpuSession != null) {
             try { gpuSession.close(); } catch (OrtException ignored) {}
             gpuSession = null;
+        }
+        if (gpuSessionOptions != null) {
+            closeOptionsQuietly(gpuSessionOptions);
+            gpuSessionOptions = null;
+        }
+    }
+
+    private static void closeOptionsQuietly(OrtSession.SessionOptions options) {
+        if (options != null) {
+            try {
+                options.close();
+            } catch (RuntimeException ignored) {
+            }
         }
     }
 
@@ -199,23 +238,43 @@ public final class OnnxModel implements AutoCloseable {
     }
 
     /**
-     * Resolves a deterministic cache file path for an optimized model.
+     * Builds a deterministic cache key combining model name, ONNX Runtime version, and source hash.
      */
-    private Path resolveOptimizedModelPath(byte[] sourceModelBytes) {
+    private String buildModelCacheKey(byte[] sourceModelBytes) {
         String sourceModelHashPrefix = sha256Hex(sourceModelBytes).substring(0, 16);
-        String runtimeVersionTag = resolveOnnxRuntimeVersionTag();
-        String optimizedFileName = name + "-" + runtimeVersionTag + "-" + sourceModelHashPrefix + ".onnx";
-        return ModelAssetManager.resolveAssetPath(OPTIMIZED_MODELS_DIR_NAME)
-                .resolve(optimizedFileName);
+        String runtimeVersionTag = resolveOnnxRuntimeVersionTag(env);
+        return name + "-" + runtimeVersionTag + "-" + sourceModelHashPrefix;
     }
 
     /**
-     * Returns the ONNX Runtime version used as part of the optimization cache key.
+     * Resolves a deterministic cache file path for an optimized model.
      */
-    private static String resolveOnnxRuntimeVersionTag() {
-        Package onnxRuntimePackage = OrtEnvironment.class.getPackage();
-        String implementationVersion = onnxRuntimePackage == null ? null : onnxRuntimePackage.getImplementationVersion();
-        return implementationVersion == null ? "unknown" : implementationVersion;
+    private Path resolveOptimizedModelPath(String modelCacheKey) {
+        return ModelAssetManager.resolveAssetPath(OPTIMIZED_MODELS_DIR_NAME)
+                .resolve(modelCacheKey + ".onnx");
+    }
+
+    /**
+     * Resolves a content-addressed directory for CoreML compiled model caching.
+     */
+    private Path resolveCoreMLCacheDir(String modelCacheKey) {
+        return ModelAssetManager.resolveAssetPath(COREML_CACHE_DIR_NAME)
+                .resolve(modelCacheKey);
+    }
+
+    /**
+     * Returns the ONNX Runtime version used as part of optimization and CoreML cache keys.
+     */
+    private static String resolveOnnxRuntimeVersionTag(OrtEnvironment env) {
+        String version = env == null ? null : env.getVersion();
+        if (version == null || version.isBlank()) {
+            Package onnxRuntimePackage = OrtEnvironment.class.getPackage();
+            version = onnxRuntimePackage == null ? null : onnxRuntimePackage.getImplementationVersion();
+        }
+        if (version == null || version.isBlank()) {
+            return "unknown";
+        }
+        return version.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
     /**
@@ -282,20 +341,56 @@ public final class OnnxModel implements AutoCloseable {
             activeGpuSession = null;
             gpuSlotHolder = null;
         }
+        if (activeGpuSessionOptions != null) {
+            closeOptionsQuietly(activeGpuSessionOptions);
+            activeGpuSessionOptions = null;
+        }
 
+        OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
         try {
-            OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-            addGpuProvider(opts);
+            addGpuProvider(opts, coremlCacheDir);
             activeGpuSession = env.createSession(optimizedModelBytes, opts);
+            activeGpuSessionOptions = opts;
             gpuSlotHolder = this;
             LOG.debug("GPU session ready for '{}'", name);
         } catch (OrtException e) {
+            closeOptionsQuietly(opts);
             throw new RuntimeException("Failed to create GPU session for: " + name, e);
+        } catch (RuntimeException e) {
+            closeOptionsQuietly(opts);
+            throw e;
         }
     }
 
-    private static void addGpuProvider(OrtSession.SessionOptions opts) throws OrtException {
+    /**
+     * Builds CoreML EP options using the new provider-options map API
+     * ({@code OrtSessionOptionsAppendExecutionProvider("CoreML", ...)}).
+     *
+     * <p>Uses {@code MLProgram} with {@code CPUAndNeuralEngine} and a content-addressed
+     * {@code ModelCacheDirectory}: avoids Apple Metal/MPSGraph context leaks
+     * ({@code CoreAnalytics returned false}) and dynamic {@code mps.concat} aborts on
+     * {@code coarse}/{@code base} while covering &gt;90% of diffusion nodes in far fewer partitions.
+     */
+    static Map<String, String> buildCoreMLProviderOptions(Path modelCacheDir) {
+        Map<String, String> coremlOpts = new LinkedHashMap<>();
+        coremlOpts.put("ModelFormat", "MLProgram");
+        coremlOpts.put("MLComputeUnits", "CPUAndNeuralEngine");
+        coremlOpts.put("RequireStaticInputShapes", "0");
+        coremlOpts.put("EnableOnSubgraphs", "0");
+        if (modelCacheDir != null) {
+            try {
+                Files.createDirectories(modelCacheDir);
+                coremlOpts.put("ModelCacheDirectory", modelCacheDir.toAbsolutePath().toString());
+            } catch (Exception e) {
+                LOG.warn("Failed to create CoreML cache directory '{}', disabling CoreML model cache: {}",
+                        modelCacheDir, e.getMessage());
+            }
+        }
+        return coremlOpts;
+    }
+
+    private static void addGpuProvider(OrtSession.SessionOptions opts, Path coremlCacheDir) throws OrtException {
         boolean gpuRequired = "gpu".equals(TerrainDiffusionConfig.inferenceDevice());
         boolean added = false;
 
@@ -332,9 +427,7 @@ public final class OnnxModel implements AutoCloseable {
 
         if (!added) {
             try {
-                // ENABLE_ON_SUBGRAPH: allow CoreML to handle partial graphs with CPU fallback
-                // for unsupported ops, maximising GPU utilisation without requiring full-graph support.
-                opts.addCoreML(EnumSet.of(CoreMLFlags.ENABLE_ON_SUBGRAPH));
+                opts.addCoreML(buildCoreMLProviderOptions(coremlCacheDir));
                 added = true;
                 setResolvedProviderOnce("CoreML");
             } catch (Throwable t) {
@@ -382,19 +475,18 @@ public final class OnnxModel implements AutoCloseable {
     @Override
     public void close() {
         synchronized (GPU_SLOT_LOCK) {
-            if (gpuSlotHolder == this && activeGpuSession != null) {
-                try { activeGpuSession.close(); } catch (OrtException ignored) {}
-                activeGpuSession = null;
+            if (gpuSlotHolder == this) {
+                if (activeGpuSession != null) {
+                    try { activeGpuSession.close(); } catch (OrtException ignored) {}
+                    activeGpuSession = null;
+                }
+                if (activeGpuSessionOptions != null) {
+                    closeOptionsQuietly(activeGpuSessionOptions);
+                    activeGpuSessionOptions = null;
+                }
                 gpuSlotHolder = null;
             }
         }
-        if (cpuSession != null) {
-            try { cpuSession.close(); } catch (OrtException ignored) {}
-            cpuSession = null;
-        }
-        if (gpuSession != null) {
-            try { gpuSession.close(); } catch (OrtException ignored) {}
-            gpuSession = null;
-        }
+        closeLoadedSessions();
     }
 }
