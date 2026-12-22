@@ -124,3 +124,9 @@ bin/
 .cursor/
 .vscode/
 libs/
+# Eval & test runtime artifacts
+__pycache__/
+*.pyc
+fabric/config/
+fabric/logs/
+**/.eclipse

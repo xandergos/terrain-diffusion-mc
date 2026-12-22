@@ -451,6 +451,18 @@ public final class WorldPipeline implements AutoCloseable {
     }
 
     /**
+     * Thread-safe check for whether all coarse windows covering {@code [ci0, ci1) x [cj0, cj1)} are cached.
+     */
+    public boolean isCoarseRangeCached(int ci0, int cj0, int ci1, int cj1) {
+        return coarse.isRangeCached(new int[]{0, ci0, cj0}, new int[]{7, ci1, cj1});
+    }
+
+    /** Coarse tile stride in coarse-pixel units. */
+    public static int coarseTileStride() {
+        return COARSE_TILE_STRIDE;
+    }
+
+    /**
      * Get elevation and climate for a bounding box.
      *
      * @return float[2]: [0] = elev (H*W flat), [1] = climate (5*H*W flat, or null)

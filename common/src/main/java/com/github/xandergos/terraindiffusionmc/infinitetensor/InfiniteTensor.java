@@ -10,11 +10,13 @@ import java.util.stream.Collectors;
 /**
  * A lazy, sliding-window "infinite" tensor backed by a {@link MemoryTileStore}.
  *
- * <p>Only the <em>direct</em> cache strategy is implemented: each computed window
- * output is stored in an LRU cache keyed by window index.  Overlapping windows
+ * <p>
+ * Only the <em>direct</em> cache strategy is implemented: each computed window
+ * output is stored in an LRU cache keyed by window index. Overlapping windows
  * are summed to produce the final slice.
  *
- * <p>Create instances exclusively through {@link MemoryTileStore#getOrCreate}.
+ * <p>
+ * Create instances exclusively through {@link MemoryTileStore#getOrCreate}.
  */
 public class InfiniteTensor {
 
@@ -45,7 +47,7 @@ public class InfiniteTensor {
     final MemoryTileStore store;
 
     /**
-     * Soft limit on cached window bytes.  {@code Long.MAX_VALUE} = unlimited.
+     * Soft limit on cached window bytes. {@code Long.MAX_VALUE} = unlimited.
      * Eviction occurs after a new window is written.
      */
     final long cacheLimitBytes;
@@ -88,7 +90,8 @@ public class InfiniteTensor {
 
         // Accumulate contributions from all intersecting windows.
         int[] outShape = new int[n];
-        for (int d = 0; d < n; d++) outShape[d] = end[d] - start[d];
+        for (int d = 0; d < n; d++)
+            outShape[d] = end[d] - start[d];
         FloatTensor output = new FloatTensor(outShape);
 
         int[] lo = outputWindow.getLowestIntersection(pixelRange);
@@ -96,7 +99,8 @@ public class InfiniteTensor {
 
         iterateWindows(lo, hi, windowIndex -> {
             FloatTensor cached = store.getCachedWindow(id, windowIndex);
-            if (cached == null) return;
+            if (cached == null)
+                return;
 
             int[][] wBounds = outputWindow.getBounds(windowIndex);
 
@@ -105,7 +109,8 @@ public class InfiniteTensor {
             for (int d = 0; d < n; d++) {
                 isect[d][0] = Math.max(pixelRange[d][0], wBounds[d][0]);
                 isect[d][1] = Math.min(pixelRange[d][1], wBounds[d][1]);
-                if (isect[d][0] >= isect[d][1]) return; // no overlap
+                if (isect[d][0] >= isect[d][1])
+                    return; // no overlap
             }
 
             int[][] srcRegion = new int[n][2];
@@ -125,6 +130,23 @@ public class InfiniteTensor {
     }
 
     /**
+     * Thread-safe, lock-free check for whether all windows intersecting
+     * {@code [start, end)} are cached.
+     */
+    public boolean isRangeCached(int[] start, int[] end) {
+        int[][] pixelRange = buildRange(start, end);
+        int[] lo = outputWindow.getLowestIntersection(pixelRange);
+        int[] hi = outputWindow.getHighestIntersection(pixelRange);
+        final boolean[] allCached = { true }; // singleton array wraps boolean to ensure final variable passed to lambda
+        iterateWindows(lo, hi, wi -> {
+            if (allCached[0] && !store.isWindowCachedThreadSafe(id, wi)) {
+                allCached[0] = false;
+            }
+        });
+        return allCached[0];
+    }
+
+    /**
      * Ensures every window intersecting {@code pixelRange} is present in the cache.
      * Recursively ensures upstream dependencies are computed first.
      */
@@ -133,9 +155,11 @@ public class InfiniteTensor {
     }
 
     /**
-     * Ensures every window that intersects any of the given pixel ranges is present.
+     * Ensures every window that intersects any of the given pixel ranges is
+     * present.
      * Matches Python _apply_f_range: each range is expanded to window indices, then
-     * deduped (no bounding-box union, so we only request windows that actually intersect
+     * deduped (no bounding-box union, so we only request windows that actually
+     * intersect
      * at least one range).
      */
     void ensureComputedRanges(List<int[][]> pixelRanges) {
@@ -144,9 +168,10 @@ public class InfiniteTensor {
             int[] lo = outputWindow.getLowestIntersection(range);
             int[] hi = outputWindow.getHighestIntersection(range);
             iterateWindows(lo, hi, wi -> {
-                if (!store.isWindowCached(id, wi)) {
+                if (!store.isWindowCachedThreadSafe(id, wi)) {
                     List<Integer> key = new ArrayList<>(wi.length);
-                    for (int v : wi) key.add(v);
+                    for (int v : wi)
+                        key.add(v);
                     pendingSet.add(key);
                 }
             });
@@ -154,9 +179,11 @@ public class InfiniteTensor {
         List<int[]> pending = pendingSet.stream()
                 .map(k -> k.stream().mapToInt(Integer::intValue).toArray())
                 .collect(Collectors.toList());
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty())
+            return;
 
-        // Dependencies get the exact list of pixel ranges (one per our pending window), not a union.
+        // Dependencies get the exact list of pixel ranges (one per our pending window),
+        // not a union.
         for (int i = 0; i < deps.length; i++) {
             List<int[][]> depRanges = new ArrayList<>(pending.size());
             for (int[] wi : pending) {
@@ -179,10 +206,10 @@ public class InfiniteTensor {
         for (int i = 0; i < deps.length; i++) {
             int[][] bounds = depWindows[i].getBounds(windowIndex);
             int[] depStart = new int[bounds.length];
-            int[] depEnd   = new int[bounds.length];
+            int[] depEnd = new int[bounds.length];
             for (int d = 0; d < bounds.length; d++) {
                 depStart[d] = bounds[d][0];
-                depEnd[d]   = bounds[d][1];
+                depEnd[d] = bounds[d][1];
             }
             args.add(deps[i].getSlice(depStart, depEnd));
         }
@@ -204,10 +231,10 @@ public class InfiniteTensor {
                 for (int[] windowIndex : batch) {
                     int[][] bounds = depWindows[i].getBounds(windowIndex);
                     int[] depStart = new int[bounds.length];
-                    int[] depEnd   = new int[bounds.length];
+                    int[] depEnd = new int[bounds.length];
                     for (int d = 0; d < bounds.length; d++) {
                         depStart[d] = bounds[d][0];
-                        depEnd[d]   = bounds[d][1];
+                        depEnd[d] = bounds[d][1];
                     }
                     depArgs.add(deps[i].getSlice(depStart, depEnd));
                 }
@@ -231,13 +258,13 @@ public class InfiniteTensor {
         if (result.shape.length != n) {
             throw new IllegalStateException(
                     "Function for tensor '" + id + "' returned shape with " +
-                    result.shape.length + " dims, expected " + n);
+                            result.shape.length + " dims, expected " + n);
         }
         for (int d = 0; d < n; d++) {
             if (result.shape[d] != outputWindow.size[d]) {
                 throw new IllegalStateException(
                         "Function for tensor '" + id + "' returned shape[" + d + "]=" +
-                        result.shape[d] + ", expected " + outputWindow.size[d]);
+                                result.shape[d] + ", expected " + outputWindow.size[d]);
             }
         }
     }
@@ -262,20 +289,22 @@ public class InfiniteTensor {
     static void iterateWindows(int[] lo, int[] hi, WindowConsumer action) {
         int n = lo.length;
         for (int d = 0; d < n; d++) {
-            if (lo[d] > hi[d]) return;
+            if (lo[d] > hi[d])
+                return;
         }
         int[] current = lo.clone();
 
-        outer:
-        while (true) {
+        outer: while (true) {
             action.accept(current.clone());
 
             // Increment like a mixed-radix counter (last dim first).
             for (int d = n - 1; d >= 0; d--) {
                 current[d]++;
-                if (current[d] <= hi[d]) break;
+                if (current[d] <= hi[d])
+                    break;
                 current[d] = lo[d];
-                if (d == 0) break outer;
+                if (d == 0)
+                    break outer;
             }
         }
     }

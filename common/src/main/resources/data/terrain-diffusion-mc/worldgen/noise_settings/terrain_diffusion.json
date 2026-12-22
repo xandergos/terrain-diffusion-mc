@@ -15,7 +15,7 @@
   },
   "noise": {
     "min_y": -64,
-    "height": 2032,
+    "height": 2096,
     "size_horizontal": 1,
     "size_vertical": 2
   },
@@ -30,8 +30,7 @@
     "erosion": 0,
     "depth": 0,
     "ridges": 0,
-    "initial_density_without_jaggedness": 0,
-    "preliminary_surface_level": {
+    "initial_density_without_jaggedness": {
       "type": "terrain-diffusion-mc:terrain_diffusion"
     },
     "final_density": {
@@ -62,62 +61,22 @@
         "type": "minecraft:condition",
         "if_true": {
           "type": "minecraft:vertical_gradient",
-          "false_at_and_above": {
-            "absolute": 8
-          },
+          "false_at_and_above": { "absolute": 8 },
           "random_name": "minecraft:deepslate",
-          "true_at_and_below": {
-            "absolute": 0
-          }
+          "true_at_and_below": { "absolute": 0 }
         },
         "then_run": {
           "type": "minecraft:block",
           "result_state": {
             "Name": "minecraft:deepslate",
-            "Properties": {
-              "axis": "y"
-            }
+            "Properties": { "axis": "y" }
           }
         }
       },
       {
         "type": "minecraft:condition",
         "if_true": {
-          "type": "minecraft:biome",
-          "biome_is": ["minecraft:snowy_plains", "minecraft:snowy_taiga", "terrain-diffusion-mc:snowy_taiga_sparse"]
-        },
-        "then_run": {
-          "type": "minecraft:condition",
-          "if_true": {
-            "type": "minecraft:stone_depth",
-            "offset": -1,
-            "surface_type": "floor",
-            "add_surface_depth": false,
-            "secondary_depth_range": 0
-          },
-          "then_run": {
-            "type": "minecraft:condition",
-            "if_true": {
-              "type": "minecraft:water",
-              "offset": 0,
-              "surface_depth_multiplier": 0,
-              "add_stone_depth": false
-            },
-            "then_run": {
-              "type": "minecraft:block",
-              "result_state": { "Name": "minecraft:snow", "Properties": { "layers": "1" } }
-            }
-          }
-        }
-      },
-      {
-        "type": "minecraft:condition",
-        "if_true": {
-          "type": "minecraft:stone_depth",
-          "offset": 0,
-          "surface_type": "floor",
-          "add_surface_depth": false,
-          "secondary_depth_range": 0
+          "type": "minecraft:above_preliminary_surface"
         },
         "then_run": {
           "type": "minecraft:sequence",
@@ -125,214 +84,359 @@
             {
               "type": "minecraft:condition",
               "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:desert"]
+                "type": "minecraft:stone_depth",
+                "offset": -1,
+                "surface_type": "floor",
+                "add_surface_depth": false,
+                "secondary_depth_range": 0
               },
               "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:sand" }
+                "type": "minecraft:condition",
+                "if_true": {
+                  "type": "minecraft:water",
+                  "offset": 0,
+                  "surface_depth_multiplier": 0,
+                  "add_stone_depth": false
+                },
+                "then_run": {
+                  "type": "minecraft:condition",
+                  "if_true": {
+                    "type": "minecraft:temperature"
+                  },
+                  "then_run": {
+                    "type": "minecraft:block",
+                    "result_state": {
+                      "Name": "minecraft:snow",
+                      "Properties": { "layers": "1" }
+                    }
+                  }
+                }
               }
             },
             {
               "type": "minecraft:condition",
               "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:badlands"]
+                "type": "minecraft:stone_depth",
+                "offset": 0,
+                "surface_type": "floor",
+                "add_surface_depth": false,
+                "secondary_depth_range": 0
               },
               "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:red_sand" }
+                "type": "minecraft:sequence",
+                "sequence": [
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": ["minecraft:mushroom_fields"]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:mycelium" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": ["minecraft:mangrove_swamp"]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:mud" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:desert",
+                        "minecraft:beach",
+                        "minecraft:snowy_beach"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:sand" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:badlands",
+                        "minecraft:eroded_badlands"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:red_sand" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": ["minecraft:wooded_badlands"]
+                    },
+                    "then_run": {
+                      "type": "minecraft:sequence",
+                      "sequence": [
+                        {
+                          "type": "minecraft:condition",
+                          "if_true": {
+                            "type": "minecraft:y_above",
+                            "anchor": { "absolute": 97 },
+                            "surface_depth_multiplier": 0,
+                            "add_stone_depth": false
+                          },
+                          "then_run": {
+                            "type": "minecraft:block",
+                            "result_state": { "Name": "minecraft:coarse_dirt" }
+                          }
+                        },
+                        {
+                          "type": "minecraft:block",
+                          "result_state": { "Name": "minecraft:red_sand" }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:old_growth_pine_taiga",
+                        "minecraft:old_growth_spruce_taiga"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:podzol" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:snowy_slopes",
+                        "minecraft:frozen_peaks"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:snow_block" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:jagged_peaks",
+                        "minecraft:stony_peaks",
+                        "minecraft:stony_shore",
+                        "minecraft:windswept_hills",
+                        "minecraft:windswept_gravelly_hills"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:stone" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:warm_ocean",
+                        "minecraft:lukewarm_ocean",
+                        "minecraft:deep_lukewarm_ocean",
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:sand" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:cold_ocean",
+                        "minecraft:deep_cold_ocean",
+                        "minecraft:frozen_ocean",
+                        "minecraft:deep_frozen_ocean",
+                        "minecraft:river",
+                        "minecraft:frozen_river"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:gravel" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:steep"
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:stone" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:y_above",
+                      "anchor": { "absolute": 62 },
+                      "surface_depth_multiplier": 0,
+                      "add_stone_depth": false
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:grass_block" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:block",
+                    "result_state": { "Name": "minecraft:dirt" }
+                  }
+                ]
               }
             },
             {
               "type": "minecraft:condition",
               "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:snowy_slopes"]
+                "type": "minecraft:stone_depth",
+                "offset": 4,
+                "surface_type": "floor",
+                "add_surface_depth": false,
+                "secondary_depth_range": 0
               },
               "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:snow_block" }
+                "type": "minecraft:sequence",
+                "sequence": [
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:desert",
+                        "minecraft:beach",
+                        "minecraft:snowy_beach"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:sandstone" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:badlands",
+                        "minecraft:eroded_badlands",
+                        "minecraft:wooded_badlands"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:bandlands"
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": ["minecraft:mangrove_swamp"]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:mud" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:snowy_slopes",
+                        "minecraft:frozen_peaks",
+                        "minecraft:jagged_peaks",
+                        "minecraft:stony_peaks",
+                        "minecraft:stony_shore",
+                        "minecraft:windswept_hills",
+                        "minecraft:windswept_gravelly_hills"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:stone" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:warm_ocean",
+                        "minecraft:lukewarm_ocean",
+                        "minecraft:deep_lukewarm_ocean"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:sand" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:biome",
+                      "biome_is": [
+                        "minecraft:ocean",
+                        "minecraft:deep_ocean",
+                        "minecraft:cold_ocean",
+                        "minecraft:deep_cold_ocean",
+                        "minecraft:frozen_ocean",
+                        "minecraft:deep_frozen_ocean",
+                        "minecraft:river",
+                        "minecraft:frozen_river"
+                      ]
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:gravel" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:condition",
+                    "if_true": {
+                      "type": "minecraft:steep"
+                    },
+                    "then_run": {
+                      "type": "minecraft:block",
+                      "result_state": { "Name": "minecraft:stone" }
+                    }
+                  },
+                  {
+                    "type": "minecraft:block",
+                    "result_state": { "Name": "minecraft:dirt" }
+                  }
+                ]
               }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:frozen_peaks"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:snow_block" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:stony_peaks"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:stone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:windswept_hills"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:stone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:warm_ocean"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:sand" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:ocean"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:sand" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:cold_ocean", "minecraft:frozen_ocean"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:gravel" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:y_above",
-                "anchor": { "absolute": 62 },
-                "surface_depth_multiplier": 0,
-                "add_stone_depth": false
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:grass_block" }
-              }
-            },
-            {
-              "type": "minecraft:block",
-              "result_state": { "Name": "minecraft:dirt" }
-            }
-          ]
-        }
-      },
-      {
-        "type": "minecraft:condition",
-        "if_true": {
-          "type": "minecraft:stone_depth",
-          "offset": 4,
-          "surface_type": "floor",
-          "add_surface_depth": false,
-          "secondary_depth_range": 0
-        },
-        "then_run": {
-          "type": "minecraft:sequence",
-          "sequence": [
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:desert"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:sandstone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:badlands"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:terracotta" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:snowy_slopes"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:stone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:frozen_peaks"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:stone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:stony_peaks", "minecraft:windswept_hills"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:stone" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:warm_ocean"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:sand" }
-              }
-            },
-            {
-              "type": "minecraft:condition",
-              "if_true": {
-                "type": "minecraft:biome",
-                "biome_is": ["minecraft:ocean", "minecraft:cold_ocean", "minecraft:frozen_ocean"]
-              },
-              "then_run": {
-                "type": "minecraft:block",
-                "result_state": { "Name": "minecraft:gravel" }
-              }
-            },
-            {
-              "type": "minecraft:block",
-              "result_state": { "Name": "minecraft:dirt" }
             }
           ]
         }

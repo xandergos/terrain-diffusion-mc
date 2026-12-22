@@ -32,7 +32,8 @@ import java.nio.file.Path;
 public final class TerrainDiffusionLifecycle {
     public static final String MOD_ID = "terrain-diffusion-mc";
     private static final Logger LOG = LoggerFactory.getLogger(TerrainDiffusionLifecycle.class);
-    public static final ResourceLocation TERRAIN_DIFFUSION_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "terrain_diffusion");
+    public static final ResourceLocation TERRAIN_DIFFUSION_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID,
+            "terrain_diffusion");
     private static boolean initialized;
 
     private TerrainDiffusionLifecycle() {
@@ -48,6 +49,8 @@ public final class TerrainDiffusionLifecycle {
 
     /**
      * Runs common mod initialization once per loader.
+     * Downloads for diffusion models occur at this step, but only if system
+     * property `skipModelInit` is `false`.
      */
     public static synchronized void initialize() {
         if (initialized) {
@@ -55,20 +58,26 @@ public final class TerrainDiffusionLifecycle {
         }
         initialized = true;
 
+        if (Boolean.getBoolean("terraindiffusion.skipModelInit")) {
+            LOG.info("Skipping terrain-diffusion model asset download/load (terraindiffusion.skipModelInit=true)");
+            return;
+        }
+
         ModelAssetManager.ensureAssetsReady();
         PipelineModels.load();
     }
 
-
     /**
-     * Registers the common biome source codec through the active loader's registry hook.
+     * Registers the common biome source codec through the active loader's registry
+     * hook.
      */
     public static void registerBiomeSourceCodecs(CodecRegistrar<MapCodec<? extends BiomeSource>> registrar) {
         registrar.register(TERRAIN_DIFFUSION_ID, TerrainDiffusionBiomeSource.CODEC);
     }
 
     /**
-     * Registers the common density function codec through the active loader's registry hook.
+     * Registers the common density function codec through the active loader's
+     * registry hook.
      */
     public static void registerDensityFunctionCodecs(CodecRegistrar<MapCodec<? extends DensityFunction>> registrar) {
         registrar.register(TERRAIN_DIFFUSION_ID, TerrainDiffusionDensityFunction.CODEC);

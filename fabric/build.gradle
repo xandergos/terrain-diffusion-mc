@@ -71,6 +71,13 @@ dependencies {
     }
     modImplementation "net.fabricmc:fabric-loader:${project.fabric_loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    testImplementation "net.fabricmc:fabric-loader-junit:${project.fabric_loader_version}"
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    systemProperty 'terraindiffusion.skipModelInit', 'true'
+    maxHeapSize = '4g'
 }
 
 processResources {
