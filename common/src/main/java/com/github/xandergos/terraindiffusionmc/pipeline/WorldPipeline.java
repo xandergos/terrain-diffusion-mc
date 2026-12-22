@@ -68,6 +68,7 @@ public final class WorldPipeline implements AutoCloseable {
     private final OnnxModel baseModel;
     private final OnnxModel decoderModel;
     private final boolean ownModels;
+    private final boolean coarseOnly;
     private volatile SyntheticMapFactory syntheticMapFactory;
     private volatile long seed;
 
@@ -83,16 +84,30 @@ public final class WorldPipeline implements AutoCloseable {
      * Does not close models on close(). Seed is 64-bit (Python: {@code seed & 0xFFFFFFFFFFFFFFFF}).
      */
     public WorldPipeline(long seed, PipelineModels models) {
+        this(seed, models.getCoarseModel(), models.getBaseModel(), models.getDecoderModel(), false, false);
+    }
+
+    /**
+     * Creates a lightweight pipeline that loads only the coarse stage (no base/decoder models).
+     * Useful for standalone coarse-map exploration and elevation histograms.
+     */
+    public static WorldPipeline coarseOnly(long seed, OnnxModel coarseModel, boolean ownModel) {
+        return new WorldPipeline(seed, coarseModel, null, null, ownModel, true);
+    }
+
+    private WorldPipeline(long seed, OnnxModel coarseModel, OnnxModel baseModel, OnnxModel decoderModel,
+                          boolean ownModels, boolean coarseOnly) {
         this.seed = seed & 0xFFFFFFFFFFFFFFFFL;
-        this.coarseModel = models.getCoarseModel();
-        this.baseModel = models.getBaseModel();
-        this.decoderModel = models.getDecoderModel();
-        this.ownModels = false;
+        this.coarseModel = coarseModel;
+        this.baseModel = baseModel;
+        this.decoderModel = decoderModel;
+        this.ownModels = ownModels;
+        this.coarseOnly = coarseOnly;
         this.syntheticMapFactory = new SyntheticMapFactory(this.seed);
         this.tileStore = new MemoryTileStore();
         this.coarse = buildCoarseStage();
-        this.latents = buildLatentStage();
-        this.residual = buildDecoderStage();
+        this.latents = coarseOnly ? null : buildLatentStage();
+        this.residual = coarseOnly ? null : buildDecoderStage();
     }
 
     /** Loads its own models (e.g. for tests). Caller must close. */
@@ -103,6 +118,7 @@ public final class WorldPipeline implements AutoCloseable {
         this.baseModel = new OnnxModel(ModelAssetManager.resolveAssetPath("base_model.onnx"), "base");
         this.decoderModel = new OnnxModel(ModelAssetManager.resolveAssetPath("decoder_model.onnx"), "decoder");
         this.ownModels = true;
+        this.coarseOnly = false;
         this.syntheticMapFactory = new SyntheticMapFactory(this.seed);
         this.tileStore = new MemoryTileStore();
         this.coarse = buildCoarseStage();
@@ -462,12 +478,20 @@ public final class WorldPipeline implements AutoCloseable {
         return COARSE_TILE_STRIDE;
     }
 
+    /** Returns true if only the coarse stage is loaded. */
+    public boolean isCoarseOnly() {
+        return coarseOnly;
+    }
+
     /**
      * Get elevation and climate for a bounding box.
      *
      * @return float[2]: [0] = elev (H*W flat), [1] = climate (5*H*W flat, or null)
      */
     public float[][] get(int i1, int j1, int i2, int j2, boolean withClimate) {
+        if (coarseOnly) {
+            throw new IllegalStateException("Detail generation is unavailable in --coarse-only mode");
+        }
         float[] elevFlat = computeElev(i1, j1, i2, j2);
         int H = i2 - i1, W = j2 - j1;
         float[] climate = withClimate ? computeClimate(i1, j1, i2, j2, elevFlat, H, W) : null;
@@ -668,9 +692,9 @@ public final class WorldPipeline implements AutoCloseable {
     @Override
     public void close() {
         if (ownModels) {
-            coarseModel.close();
-            baseModel.close();
-            decoderModel.close();
+            if (coarseModel != null) coarseModel.close();
+            if (baseModel != null) baseModel.close();
+            if (decoderModel != null) decoderModel.close();
         }
     }
 }

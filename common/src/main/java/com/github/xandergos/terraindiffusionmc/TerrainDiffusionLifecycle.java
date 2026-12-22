@@ -102,6 +102,9 @@ public final class TerrainDiffusionLifecycle {
         if (world.dimension() == Level.OVERWORLD) {
             WorldScaleManager.initializeForWorld(world);
             LocalTerrainProvider.init(world.getSeed());
+            if (world.getChunkSource().getGenerator().getBiomeSource() instanceof TerrainDiffusionBiomeSource tdbs) {
+                ExplorerServer.setBiomeSource(tdbs);
+            }
         }
     }
 
@@ -109,6 +112,7 @@ public final class TerrainDiffusionLifecycle {
      * Called by each loader when the server is stopping.
      */
     public static void onServerStopping() {
+        ExplorerServer.setBiomeSource(null);
         ExplorerServer.stop();
     }
 

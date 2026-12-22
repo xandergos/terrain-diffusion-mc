@@ -31,6 +31,10 @@ public final class TerrainDiffusionConfig {
 
     /** Inference device: "cpu", "gpu", or "auto" (try GPU then fall back to CPU). */
     public static String inferenceDevice() {
+        String override = System.getProperty("terraindiffusion.inferenceDevice");
+        if (override != null && !override.isBlank()) {
+            return override.trim().toLowerCase();
+        }
         String device = readString("inference.device", "gpu");
         // On the CPU build "gpu" is meaningless (no dedicated GPU provider), so treat it as "auto":
         // tries CoreML on macOS, falls back to CPU elsewhere.
@@ -42,16 +46,32 @@ public final class TerrainDiffusionConfig {
 
     /** Whether to offload inactive models from VRAM between pipeline stages. */
     public static boolean offloadModels() {
+        String override = System.getProperty("terraindiffusion.offloadModels");
+        if (override != null && !override.isBlank()) {
+            return Boolean.parseBoolean(override.trim());
+        }
         return readBoolean("inference.offload_models", DEFAULT_OFFLOAD_MODELS);
     }
 
     /** TCP port for the local terrain explorer HTTP server. */
     public static int explorerPort() {
+        String override = System.getProperty("terraindiffusion.explorerPort");
+        if (override != null && !override.isBlank()) {
+            try {
+                return Integer.parseInt(override.trim());
+            } catch (NumberFormatException ignored) {
+                System.err.println("Invalid terraindiffusion.explorerPort: " + override);
+            }
+        }
         return readInt("explorer.port", DEFAULT_EXPLORER_PORT);
     }
 
     /** Whether to validate SHA-256 for pre-existing local model files before use. */
     public static boolean validateModel() {
+        String override = System.getProperty("terraindiffusion.validateModel");
+        if (override != null && !override.isBlank()) {
+            return Boolean.parseBoolean(override.trim());
+        }
         return readBoolean("validate_model", DEFAULT_VALIDATE_MODEL);
     }
 

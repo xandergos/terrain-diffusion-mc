@@ -120,6 +120,10 @@ public final class LocalTerrainProvider {
         this.pipeline = models != null ? new WorldPipeline(seed, models) : null;
     }
 
+    private LocalTerrainProvider(long seed, WorldPipeline pipeline) {
+        this.pipeline = pipeline;
+    }
+
     public static void setTestHeightmapSupplier(TestHeightmapSupplier supplier) {
         TEST_HEIGHTMAP_SUPPLIER = supplier;
         CACHE.clear();
@@ -190,7 +194,7 @@ public final class LocalTerrainProvider {
             if (INSTANCE == null) {
                 synchronized (INIT_LOCK) {
                     if (INSTANCE == null) {
-                        INSTANCE = new LocalTerrainProvider(0L, null);
+                        INSTANCE = new LocalTerrainProvider(0L, (PipelineModels) null);
                     }
                 }
             }
@@ -222,6 +226,49 @@ public final class LocalTerrainProvider {
     // =========================================================================
     // Explorer API — all pipeline calls routed through INFERENCE_EXECUTOR
     // =========================================================================
+
+    /**
+     * Initializes a coarse-only pipeline (loads only coarse_model.onnx) for standalone
+     * visualization and elevation histogram tools.
+     */
+    public static synchronized void initCoarseOnly(long seed) {
+        ModelAssetManager.ensureAssetsReady();
+        if (INSTANCE != null && INSTANCE.pipeline != null) {
+            if (!INSTANCE.pipeline.isCoarseOnly()) {
+                throw new IllegalStateException("LocalTerrainProvider is already initialized with the full pipeline");
+            }
+            if (instanceSeed != seed) {
+                INSTANCE.pipeline.setSeed(seed);
+                instanceSeed = seed;
+                CACHE.clear();
+                PENDING.clear();
+                COARSE_CACHE.clear();
+            }
+            return;
+        }
+        OnnxModel coarseModel = new OnnxModel(ModelAssetManager.resolveAssetPath("coarse_model.onnx"), "coarse");
+        WorldPipeline coarsePipeline = WorldPipeline.coarseOnly(seed, coarseModel, true);
+        INSTANCE = new LocalTerrainProvider(seed, coarsePipeline);
+        instanceSeed = seed;
+    }
+
+    /** Returns true if the active pipeline only has the coarse stage loaded. */
+    public static boolean isCoarseOnly() {
+        LocalTerrainProvider provider = INSTANCE;
+        return provider != null && provider.pipeline != null && provider.pipeline.isCoarseOnly();
+    }
+
+    /** Closes any owned pipeline models and resets the provider (used by standalone CLIs on shutdown). */
+    public static synchronized void shutdown() {
+        CACHE.clear();
+        PENDING.clear();
+        COARSE_CACHE.clear();
+        LocalTerrainProvider provider = INSTANCE;
+        INSTANCE = null;
+        if (provider != null && provider.pipeline != null) {
+            provider.pipeline.close();
+        }
+    }
 
     /** Returns the current world seed used by the pipeline. */
     public static long getSeed() {

@@ -243,6 +243,17 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     public static boolean applyDatapackMultiNoiseOverride(
             ResourceManager resourceManager,
             HolderLookup.Provider registries) {
+        return applyDatapackMultiNoiseOverride(resourceManager, registries, null);
+    }
+
+    /**
+     * Reads explicit multi_noise biome parameter lists from a datapack and applies them to
+     * {@code registries} (and optionally a directly-constructed {@code target} source).
+     */
+    public static boolean applyDatapackMultiNoiseOverride(
+            ResourceManager resourceManager,
+            HolderLookup.Provider registries,
+            TerrainDiffusionBiomeSource target) {
         if (resourceManager == null || registries == null) {
             return false;
         }
@@ -253,6 +264,9 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                     ResourceLocation.withDefaultNamespace("worldgen/world_preset/normal.json"), true);
         }
         applyOverrideToRegistrySources(registries, parsed);
+        if (target != null) {
+            target.setDatapackMultiNoiseOverride(parsed);
+        }
         return parsed != null;
     }
 
@@ -439,7 +453,75 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 hasClimate);
     }
 
+    /**
+     * Result of evaluating Terrain Diffusion inputs through {@link TerrainDiffusionBiomeSource}
+     * at a single block position, including intermediate Minecraft multi-noise climate coordinates.
+     */
+    public record BiomeClimateSample(
+            Holder<Biome> biome,
+            ResourceLocation biomeId,
+            int surfaceY,
+            float temperature,
+            float humidity,
+            float continentalness,
+            float erosion,
+            float depth,
+            float weirdness,
+            float slope,
+            float tempC,
+            float precip,
+            short elevMeters,
+            boolean hasClimate) {
+    }
+
+    /**
+     * Evaluates the biome and intermediate 6D Minecraft multi-noise climate coordinates
+     * at the given block position and terrain inputs. Uses the exact same logic as worldgen.
+     */
+    public BiomeClimateSample sampleBiomeAndClimate(
+            int blockX, int blockY, int blockZ,
+            short elevMeters, short baseBiomeId, float slope,
+            float tempC, float precip, boolean hasClimate) {
+        return sampleAtBlock(ensureResolved(), blockX, blockY, blockZ,
+                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate);
+    }
+
+    /**
+     * Convenience helper that evaluates {@link #sampleBiomeAndClimate} at the converted surface Y.
+     */
+    public BiomeClimateSample sampleSurfaceBiomeAndClimate(
+            int blockX, int blockZ,
+            short elevMeters, short baseBiomeId, float slope,
+            float tempC, float precip, boolean hasClimate) {
+        int surfaceY = HeightConverter.convertToMinecraftHeight(elevMeters);
+        return sampleAtBlock(ensureResolved(), blockX, surfaceY, blockZ,
+                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate);
+    }
+
+    /**
+     * Computes local slope magnitude using the same central-difference formula as
+     * {@link #computeLocalSlope(HeightmapData, int, int)}.
+     */
+    public static float computeSlopeFromElevation(float[] elev, int height, int width, int localX, int localZ,
+                                                  float pixelSizeM) {
+        int x0 = Math.max(0, localX - 1);
+        int x1 = Math.min(width - 1, localX + 1);
+        int z0 = Math.max(0, localZ - 1);
+        int z1 = Math.min(height - 1, localZ + 1);
+        float dx = (elev[localZ * width + x1] - elev[localZ * width + x0]) / (float) Math.max(1, x1 - x0);
+        float dz = (elev[z1 * width + localX] - elev[z0 * width + localX]) / (float) Math.max(1, z1 - z0);
+        return (float) Math.sqrt(dx * dx + dz * dz) / Math.max(1.0f, pixelSizeM);
+    }
+
     private static Holder<Biome> classifyAtBlock(
+            ResolvedState state, int blockX, int blockY, int blockZ,
+            short elevMeters, short baseBiomeId, float slope,
+            float tempC, float precip, boolean hasClimate) {
+        return sampleAtBlock(state, blockX, blockY, blockZ,
+                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate).biome();
+    }
+
+    private static BiomeClimateSample sampleAtBlock(
             ResolvedState state, int blockX, int blockY, int blockZ,
             short elevMeters, short baseBiomeId, float slope,
             float tempC, float precip, boolean hasClimate) {
@@ -494,29 +576,37 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             }
         }
 
+        float clampedTemp = clamp(temperature, -1.0f, 1.0f);
+        float clampedHumid = clamp(humidity, -1.0f, 1.0f);
+        float clampedCont = clamp(continentalness, -1.18f, 1.0f);
+        float clampedErosion = clamp(erosion, -1.0f, 1.0f);
+        float clampedDepth = clamp(depth, 0.0f, 1.1f);
+
         // Surface custom datapack biomes added via #minecraft:is_overworld (not in
         // overworld.json)
-        if (depth < 0.1f && !state.extraCustomBiomes().isEmpty()) {
+        Holder<Biome> matched = null;
+        if (clampedDepth < 0.1f && !state.extraCustomBiomes().isEmpty()) {
             float customPocket = CUSTOM_REGION_NOISE.GetNoise(blockX, blockZ);
             if (customPocket > 0.18f) {
-                Holder<Biome> customMatch = selectExtraCustomBiome(
+                matched = selectExtraCustomBiome(
                         state.extraCustomBiomes(), temperature, humidity, elevMeters, slope, weirdness, blockX, blockZ);
-                if (customMatch != null) {
-                    return customMatch;
-                }
             }
         }
 
-        Climate.TargetPoint target = Climate.target(
-                clamp(temperature, -1.0f, 1.0f),
-                clamp(humidity, -1.0f, 1.0f),
-                clamp(continentalness, -1.18f, 1.0f),
-                clamp(erosion, -1.0f, 1.0f),
-                clamp(depth, 0.0f, 1.1f),
-                weirdness);
+        if (matched == null) {
+            Climate.TargetPoint target = Climate.target(
+                    clampedTemp, clampedHumid, clampedCont, clampedErosion, clampedDepth, weirdness);
+            matched = state.overworldParameters().findValue(target);
+        }
+        Holder<Biome> resolved = matched != null ? matched : defaultEntry;
+        ResourceLocation biomeId = resolved != null
+                ? resolved.unwrapKey().map(ResourceKey::location).orElse(ResourceLocation.withDefaultNamespace("plains"))
+                : ResourceLocation.withDefaultNamespace("plains");
 
-        Holder<Biome> matched = state.overworldParameters().findValue(target);
-        return matched != null ? matched : defaultEntry;
+        return new BiomeClimateSample(
+                resolved, biomeId, surfaceY,
+                clampedTemp, clampedHumid, clampedCont, clampedErosion, clampedDepth, weirdness,
+                slope, tempC, precip, elevMeters, hasClimate);
     }
 
     private static float computeLocalSlope(HeightmapData data, int lx, int lz) {

@@ -63,6 +63,11 @@ public final class ModelAssetManager {
             }
             try {
                 Files.createDirectories(MODEL_DIRECTORY);
+                if (Boolean.getBoolean("terraindiffusion.localModelsOnly")) {
+                    LOG.info("Using local model directory without manifest check: {}", MODEL_DIRECTORY);
+                    READY.set(true);
+                    return;
+                }
                 ModelAssetManifest manifest = loadManifest();
                 String offlineHelpUrl = buildOfflineHelpUrl(manifest);
                 boolean shouldValidatePreExistingModels = TerrainDiffusionConfig.validateModel();

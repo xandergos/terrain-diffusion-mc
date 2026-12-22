@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Terrain Explorer</title>
+<title>Terrain Diffusion Explorer</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -15,7 +15,7 @@
     --accent: #4f8ef7;
     --accent-dim: #1e3570;
     --text: #e2e8f0;
-    --muted: #6b7a99;
+    --muted: #7a88a8;
     --highlight: #f97316;
     --track: #2a2f4a;
   }
@@ -24,23 +24,18 @@
     background: var(--bg);
     color: var(--text);
     font-family: system-ui, -apple-system, sans-serif;
-    font-size: 13px;
+    font-size: 12px;
     height: 100vh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  /* ── App layout ── */
-  .layout {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
+  .layout { display: flex; flex: 1; min-height: 0; }
 
   /* ── Sidebar ── */
   .sidebar {
-    width: 270px;
+    width: 300px;
     flex-shrink: 0;
     background: var(--surface);
     border-right: 1px solid var(--border);
@@ -53,17 +48,37 @@
     font-size: 14px;
     font-weight: 700;
     color: var(--accent);
-    padding: 12px 14px 10px;
+    padding: 11px 14px 9px;
     border-bottom: 1px solid var(--border);
-    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
+  .badge {
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    letter-spacing: 0.05em;
+  }
+  .badge.warn { background: #3d2a12; color: #fbbf24; }
 
   .section {
-    padding: 12px 14px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
 
   .section-title {
@@ -74,149 +89,146 @@
     color: var(--muted);
   }
 
-  /* ── Seed ── */
+  .sub-label {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  /* ── Seed & Scale ── */
   .seed-display {
-    font-size: 18px;
+    font-size: 15px;
     font-weight: 600;
     font-family: monospace;
     color: var(--text);
+    word-break: break-all;
   }
-
-  .seed-row {
-    display: flex;
-    gap: 6px;
+  .seed-sub {
+    font-size: 10px;
+    font-family: monospace;
+    color: var(--muted);
   }
+  .row { display: flex; gap: 5px; align-items: center; }
 
-  /* ── Channel buttons ── */
-  .channel-grid {
+  .btn-grid {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
   }
+  .btn-grid button { padding: 3px 7px; font-size: 11px; }
 
-  /* ── Filter ── */
-  .filter-header {
+  .scale-btns { display: flex; gap: 3px; }
+  .scale-btns button { flex: 1; padding: 3px 0; font-size: 11px; }
+
+  /* ── Histogram ── */
+  .hist-preview {
+    width: 100%;
+    height: auto;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: #fff;
+    display: block;
+  }
+  .hist-opts {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .hist-opts input[type="number"] {
+    width: 54px;
+    flex: 0 0 auto;
+    padding: 2px 5px;
+    font-size: 11px;
+  }
+  .hist-dl {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+  .hist-dl button { padding: 3px 4px; font-size: 11px; }
+
+  /* ── Biome Legend & Filter ── */
+  .biome-list {
+    max-height: 190px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px;
+  }
+  .biome-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 5px;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 11px;
+    user-select: none;
+  }
+  .biome-item:hover { background: var(--card); }
+  .biome-item.selected { background: var(--accent-dim); outline: 1px solid var(--accent); }
+  .biome-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.2);
+  }
+  .biome-name {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .biome-pct {
+    font-family: monospace;
+    font-size: 10px;
+    color: var(--muted);
   }
 
+  /* ── Filter sliders ── */
   .toggle-label {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11px;
   }
-
-  .toggle-label input[type="checkbox"] {
-    accent-color: var(--accent);
-    cursor: pointer;
-    width: 14px;
-    height: 14px;
-  }
-
+  .toggle-label input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
   .fch {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 5px;
-    padding: 8px 10px;
+    padding: 6px 8px;
   }
-
-  .fch-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 6px;
-  }
-
-  .fch-name {
-    font-weight: 600;
-    font-size: 12px;
-  }
-
-  .fch-vals {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-    font-family: monospace;
-    color: var(--accent);
-    margin-top: 4px;
-  }
-
-  /* Dual-range slider */
-  .dual-range {
-    position: relative;
-    height: 20px;
-  }
-
-  .dual-range .track-bg {
-    position: absolute;
-    top: 9px;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: var(--track);
-    border-radius: 2px;
-    pointer-events: none;
-  }
-
-  .dual-range .track-fill {
-    position: absolute;
-    top: 9px;
-    height: 3px;
-    background: var(--accent);
-    border-radius: 2px;
-    pointer-events: none;
-  }
-
+  .fch-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .fch-name { font-weight: 600; font-size: 11px; }
+  .fch-vals { display: flex; justify-content: space-between; font-size: 10px; font-family: monospace; color: var(--accent); margin-top: 2px; }
+  .dual-range { position: relative; height: 18px; }
+  .dual-range .track-bg { position: absolute; top: 8px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; pointer-events: none; }
+  .dual-range .track-fill { position: absolute; top: 8px; height: 3px; background: var(--accent); border-radius: 2px; pointer-events: none; }
   .dual-range input[type="range"] {
-    position: absolute;
-    width: 100%;
-    height: 20px;
-    top: 0;
-    background: transparent;
-    pointer-events: none;
-    -webkit-appearance: none;
-    appearance: none;
-    outline: none;
+    position: absolute; width: 100%; height: 18px; top: 0; background: transparent; pointer-events: none;
+    -webkit-appearance: none; appearance: none; outline: none;
   }
-
   .dual-range input[type="range"]::-webkit-slider-thumb {
-    pointer-events: all;
-    -webkit-appearance: none;
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--accent);
-    cursor: pointer;
-    border: 2px solid var(--bg);
-    box-shadow: 0 0 0 1px var(--accent);
+    pointer-events: all; -webkit-appearance: none; appearance: none;
+    width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+    cursor: pointer; border: 2px solid var(--bg);
   }
-
   .dual-range input[type="range"]::-moz-range-thumb {
-    pointer-events: all;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--accent);
-    cursor: pointer;
-    border: 2px solid var(--bg);
+    pointer-events: all; width: 11px; height: 11px; border-radius: 50%;
+    background: var(--accent); cursor: pointer; border: 2px solid var(--bg);
   }
-
-  .dual-range input[type="range"]:disabled::-webkit-slider-thumb {
-    background: var(--muted);
-    box-shadow: none;
-  }
-
-  .fch-hint {
-    font-size: 10px;
-    color: var(--muted);
-    text-align: center;
-    padding: 4px 0 2px;
-  }
+  .fch-hint { font-size: 10px; color: var(--muted); text-align: center; padding-top: 2px; }
 
   /* ── Map area ── */
   .map-area {
@@ -240,54 +252,44 @@
   }
 
   .panel-header {
-    padding: 6px 10px;
+    padding: 6px 9px;
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 5px;
+    flex-wrap: wrap;
     flex-shrink: 0;
   }
-
-  .panel-title { font-weight: 600; font-size: 12px; flex-shrink: 0; }
-
+  .panel-title { font-weight: 600; font-size: 12px; margin-right: 2px; }
   .panel-info {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 10px;
     font-family: monospace;
     margin-left: auto;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    min-width: 0;
   }
 
-  /* nav grid (pan buttons around map) */
   .nav-grid {
     display: grid;
-    grid-template-columns: 28px 1fr 28px;
-    grid-template-rows: 28px 1fr 28px;
+    grid-template-columns: 26px 1fr 26px;
+    grid-template-rows: 26px 1fr 26px;
     flex: 1;
     min-height: 0;
-    padding: 5px;
+    padding: 4px;
     gap: 3px;
   }
-
   .pan-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--text);
-    cursor: pointer;
-    font-size: 13px;
-    width: 100%;
-    height: 100%;
-    transition: background 0.12s;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
+    color: var(--text); cursor: pointer; font-size: 12px; width: 100%; height: 100%;
   }
   .pan-btn:hover { background: var(--accent-dim); border-color: var(--accent); }
-  .pan-btn:active { background: var(--accent); }
+  .btn-up { grid-column: 2; grid-row: 1; }
+  .btn-down { grid-column: 2; grid-row: 3; }
+  .btn-left { grid-column: 1; grid-row: 2; }
+  .btn-right { grid-column: 3; grid-row: 2; }
 
   .map-container {
     grid-column: 2;
@@ -298,40 +300,84 @@
     border-radius: 3px;
     cursor: crosshair;
   }
-
   .map-img {
     width: 100%;
     height: 100%;
+    object-fit: contain;
     display: block;
-    transition: opacity 0.2s;
+    transition: opacity 0.15s;
   }
-
   .map-img.loading { opacity: 0.35; }
-
   #coarse-img { image-rendering: pixelated; }
 
-  .map-placeholder {
+  /* ── Compare 2x2 Grid ── */
+  .compare-grid {
+    display: none;
+    width: 100%;
+    height: 100%;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 4px;
+    padding: 2px;
+    background: var(--bg);
+  }
+  .compare-grid.active { display: grid; }
+  .cmp-cell {
+    position: relative;
+    background: #090b11;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+    min-height: 0;
+  }
+  .cmp-label {
     position: absolute;
-    inset: 0;
+    top: 4px;
+    left: 4px;
+    background: rgba(10,12,22,0.82);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 3px;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    z-index: 5;
     display: flex;
     align-items: center;
-    justify-content: center;
-    color: var(--muted);
-    font-size: 12px;
-    pointer-events: none;
+    gap: 4px;
   }
-
-  .spinner {
+  .cmp-label select {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    font-size: 10px;
+    padding: 0 3px;
+  }
+  .cmp-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .crosshair-h, .crosshair-v {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.7s linear infinite;
+    pointer-events: none;
+    background: rgba(249,115,22,0.85);
     display: none;
+    z-index: 4;
+  }
+  .crosshair-h { left: 0; right: 0; height: 1px; }
+  .crosshair-v { top: 0; bottom: 0; width: 1px; }
+
+  .map-placeholder {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 16px; color: var(--muted); font-size: 12px; pointer-events: none;
+  }
+  .spinner {
+    position: absolute; top: 8px; right: 8px; width: 15px; height: 15px;
+    border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%;
+    animation: spin 0.7s linear infinite; display: none; z-index: 10;
   }
   .spinner.active { display: block; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -344,59 +390,40 @@
     display: none;
   }
 
-  .btn-up    { grid-column: 2; grid-row: 1; }
-  .btn-down  { grid-column: 2; grid-row: 3; }
-  .btn-left  { grid-column: 1; grid-row: 2; }
-  .btn-right { grid-column: 3; grid-row: 2; }
-
-  /* ── Generic controls ── */
-  input[type="number"], input[type="text"] {
+  /* ── Controls ── */
+  input[type="number"], input[type="text"], select {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 4px;
     color: var(--text);
-    padding: 4px 7px;
-    font-size: 12px;
+    padding: 3px 6px;
+    font-size: 11px;
     outline: none;
-    flex: 1;
     min-width: 0;
   }
-  input[type="number"]:focus, input[type="text"]:focus { border-color: var(--accent); }
+  input[type="number"], input[type="text"] { flex: 1; }
+  input:focus, select:focus { border-color: var(--accent); }
 
   button {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 4px;
     color: var(--text);
-    padding: 4px 10px;
-    font-size: 12px;
+    padding: 3px 8px;
+    font-size: 11px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.12s, border-color 0.12s;
     flex-shrink: 0;
   }
   button:hover { background: var(--accent-dim); border-color: var(--accent); }
-  button:active { background: var(--accent); }
-  button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.primary:hover { opacity: 0.85; }
-
-  button.fch-clear {
-    padding: 0 6px;
-    font-size: 13px;
-    line-height: 1;
-    color: var(--muted);
-    background: transparent;
-    border: none;
-    min-width: 20px;
-  }
+  button.active, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.fch-clear { padding: 0 4px; border: none; background: transparent; color: var(--muted); }
   button.fch-clear:hover { color: var(--text); background: transparent; }
 
-  /* ── Status bar ── */
   .status-bar {
     background: var(--surface);
     border-top: 1px solid var(--border);
-    padding: 3px 14px;
+    padding: 3px 12px;
     color: var(--muted);
     font-size: 11px;
     font-family: monospace;
@@ -406,95 +433,38 @@
   /* ── Hover tooltip ── */
   .hover-tooltip {
     position: fixed;
-    background: rgba(10, 12, 22, 0.95);
+    background: rgba(10, 12, 22, 0.96);
     border: 1px solid var(--border);
     border-radius: 7px;
-    padding: 10px 14px;
+    padding: 8px 11px;
     font-family: monospace;
-    font-size: 13px;
-    line-height: 1.7;
+    font-size: 11px;
+    line-height: 1.5;
     pointer-events: none;
     display: none;
     z-index: 200;
-    min-width: 180px;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    min-width: 215px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.55);
   }
+  .ht-coord { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+  .ht-sep { border-top: 1px solid var(--border); margin: 4px 0; }
+  .ht-biome { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 2px; }
+  .ht-row { display: flex; justify-content: space-between; gap: 14px; }
+  .ht-label { color: var(--muted); }
+  .ht-val { color: var(--text); font-weight: 600; }
+  .ht-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 10px; }
 
-  .hover-tooltip .ht-coord {
-    font-size: 11px;
-    color: var(--muted);
-    margin-bottom: 4px;
-  }
-
-  .hover-tooltip .ht-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-  }
-
-  .hover-tooltip .ht-label { color: var(--muted); }
-  .hover-tooltip .ht-val   { color: var(--text); font-weight: 600; }
-
-  /* ── Coordinate Helper ── */
-  .coord-scale-btns { display: flex; gap: 4px; }
-  .coord-scale-btn {
-    flex: 1;
-    padding: 3px 0;
-    font-size: 11px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    border-radius: 4px;
-    cursor: pointer;
-  }
-  .coord-scale-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
-  .coord-block-size { font-size: 11px; color: var(--muted); }
-  .coord-scale-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+  /* ── Coordinate helper ── */
+  .coord-scale-row { display: flex; align-items: center; gap: 8px; }
   .coord-scale-track {
-    flex: 1;
-    height: 8px;
-    position: relative;
-    border-left: 2px solid var(--accent);
-    border-right: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    border-radius: 0 0 2px 2px;
+    flex: 1; height: 7px; position: relative;
+    border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent);
   }
-  .coord-scale-fill {
-    position: absolute;
-    left: 0; top: 0;
-    height: 100%;
-    background: var(--accent);
-    opacity: 0.3;
-    border-radius: 0 0 2px 2px;
-    width: 0;
-  }
-  .coord-scale-lbl { font-size: 11px; color: var(--accent); white-space: nowrap; font-weight: 600; }
-  .coord-hint      { font-size: 11px; color: var(--muted); font-style: italic; }
-  .coord-xyz { display: flex; flex-direction: column; gap: 3px; }
-  .coord-xy-row {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-  }
-  .coord-xy-lbl { color: var(--muted); }
-  .coord-xy-val { font-family: monospace; color: var(--text); font-weight: 600; }
+  .coord-scale-fill { position: absolute; left: 0; top: 0; height: 100%; background: var(--accent); opacity: 0.3; width: 0; }
+  .coord-scale-lbl { font-size: 11px; color: var(--accent); font-weight: 600; white-space: nowrap; }
   .coord-tp {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 5px 8px;
-    font-family: monospace;
-    font-size: 11px;
-    color: var(--text);
-    cursor: pointer;
-    user-select: all;
+    background: var(--card); border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 7px; font-family: monospace; font-size: 11px; cursor: pointer;
   }
   .coord-tp:hover { border-color: var(--accent); }
   .coord-tp-copied { border-color: #22c55e !important; color: #22c55e; }
@@ -503,36 +473,83 @@
 <body>
 
 <div class="layout">
-
-  <!-- ── Sidebar ── -->
   <aside class="sidebar">
-    <h1>Terrain Explorer</h1>
+    <h1>
+      <span>Terrain Explorer</span>
+      <span class="badge" id="mode-badge">Full</span>
+    </h1>
 
     <!-- Seed -->
     <div class="section">
-      <div class="section-title">Seed</div>
+      <div class="section-title">Seed &amp; Scale</div>
       <div class="seed-display" id="seed-display">—</div>
-      <div class="seed-row">
-        <input type="number" id="seed-input" placeholder="Enter seed…">
+      <div class="seed-sub" id="seed-unsigned">—</div>
+      <div class="row">
+        <input type="text" id="seed-input" placeholder="64-bit signed or unsigned seed…">
         <button id="btn-set-seed" class="primary">Set</button>
+        <button id="btn-new-seed">Rnd</button>
       </div>
-      <button id="btn-new-seed">Random</button>
+      <div class="sub-label">World scale (blocks / native pixel)</div>
+      <div class="scale-btns" id="scale-buttons"></div>
     </div>
 
-    <!-- Channel -->
+    <!-- Coarse Channels -->
     <div class="section">
-      <div class="section-title">Coarse Channel</div>
-      <div class="channel-grid" id="channel-buttons"></div>
+      <div class="section-header">
+        <div class="section-title">Coarse Layer</div>
+        <label class="toggle-label"><input type="checkbox" id="coarse-shade" checked>Shade</label>
+      </div>
+      <div class="sub-label">Model outputs</div>
+      <div class="btn-grid" id="channel-buttons"></div>
+      <div class="sub-label">Inferred Minecraft (via TerrainDiffusionBiomeSource)</div>
+      <div class="btn-grid" id="mc-channel-buttons"></div>
     </div>
 
-    <!-- Filter -->
+    <!-- Coarse Elevation Histogram -->
     <div class="section">
-      <div class="filter-header">
-        <div class="section-title">Filter</div>
-        <label class="toggle-label">
-          <input type="checkbox" id="filter-enable">
-          Enable
-        </label>
+      <div class="section-header">
+        <div class="section-title">Elevation Histogram</div>
+        <select id="hist-channel" title="Histogram channel">
+          <option value="0">Elev</option>
+          <option value="1">p5</option>
+        </select>
+      </div>
+      <img id="hist-preview" class="hist-preview" alt="coarse elevation histogram preview">
+      <div class="hist-opts">
+        <label class="toggle-label"><input type="checkbox" id="hist-sqrt">Signed-√</label>
+        <label>Bins <input type="number" id="hist-bins" min="10" max="256" value="60"></label>
+      </div>
+      <div class="hist-dl">
+        <button id="dl-hist-png">PNG</button>
+        <button id="dl-hist-svg">SVG</button>
+        <button id="dl-hist-csv">CSV</button>
+        <button id="dl-hist-json">JSON</button>
+      </div>
+    </div>
+
+    <!-- Biome Legend & Filter -->
+    <div class="section">
+      <div class="section-header">
+        <div class="section-title">Biome Legend &amp; Filter</div>
+        <button id="btn-clear-biome-filter" class="fch-clear" title="Clear biome filter">Clear</button>
+      </div>
+      <div class="row">
+        <select id="legend-source">
+          <option value="coarse">Coarse region</option>
+          <option value="detail">Detail region</option>
+        </select>
+        <input type="text" id="biome-search" placeholder="Filter biomes…">
+      </div>
+      <div class="biome-list" id="biome-list">
+        <div style="color:var(--muted);padding:4px;">Loading…</div>
+      </div>
+    </div>
+
+    <!-- Numeric Filter -->
+    <div class="section">
+      <div class="section-header">
+        <div class="section-title">Model Range Filter</div>
+        <label class="toggle-label"><input type="checkbox" id="filter-enable">Enable</label>
       </div>
       <button id="btn-stats">Load Stats for Sliders</button>
       <div id="filter-channels"></div>
@@ -541,32 +558,29 @@
     <!-- Coordinate Helper -->
     <div class="section">
       <div class="section-title">Coordinate Helper</div>
-      <div class="coord-block-size" id="coord-block-size">—</div>
+      <div id="coord-block-size" style="font-size:11px;color:var(--muted);">—</div>
       <div class="coord-scale-row">
-        <div class="coord-scale-track">
-          <div class="coord-scale-fill" id="coord-scale-fill"></div>
-        </div>
+        <div class="coord-scale-track"><div class="coord-scale-fill" id="coord-scale-fill"></div></div>
         <span class="coord-scale-lbl" id="coord-scale-lbl">—</span>
       </div>
-      <div id="coord-rows"><span class="coord-hint">Click detail map to see coordinates</span></div>
+      <div id="coord-rows" style="font-size:11px;color:var(--muted);font-style:italic;">Click detail map to see coordinates</div>
     </div>
   </aside>
 
   <!-- ── Maps ── -->
   <div class="map-area">
-
     <!-- Coarse -->
     <div class="map-panel">
       <div class="panel-header">
         <span class="panel-title">Coarse Map</span>
-        <button id="coarse-zoom-in">Zoom In</button>
-        <button id="coarse-zoom-out">Zoom Out</button>
-        <span class="coord-scale-lbl" id="coarse-zoom-label">100x100</span>
+        <button id="coarse-zoom-in">−</button>
+        <button id="coarse-zoom-out">+</button>
+        <span class="coord-scale-lbl" id="coarse-zoom-label">100×100</span>
         <span class="panel-info" id="coarse-info">click a tile to load detail</span>
       </div>
       <div class="nav-grid">
-        <button class="pan-btn btn-up"    id="coarse-up">↑</button>
-        <button class="pan-btn btn-left"  id="coarse-left">←</button>
+        <button class="pan-btn btn-up" id="coarse-up">↑</button>
+        <button class="pan-btn btn-left" id="coarse-left">←</button>
         <div class="map-container" id="coarse-container">
           <img id="coarse-img" class="map-img" alt="coarse map">
           <div class="tile-marker" id="tile-marker"></div>
@@ -574,7 +588,7 @@
           <div class="map-placeholder" id="coarse-placeholder">Loading…</div>
         </div>
         <button class="pan-btn btn-right" id="coarse-right">→</button>
-        <button class="pan-btn btn-down"  id="coarse-down">↓</button>
+        <button class="pan-btn btn-down" id="coarse-down">↓</button>
       </div>
     </div>
 
@@ -582,26 +596,74 @@
     <div class="map-panel">
       <div class="panel-header">
         <span class="panel-title">Detail Map</span>
-        <button class="active" id="mode-relief">Relief</button>
-        <button id="mode-elevation">Elevation</button>
-        <button id="mode-temperature">Temperature</button>
+        <button class="active" data-dmode="relief" id="mode-relief">Relief</button>
+        <button data-dmode="elevation" id="mode-elevation">Elev</button>
+        <button data-dmode="temperature" id="mode-temperature">TD Temp</button>
+        <button data-dmode="precip" id="mode-precip">TD Precip</button>
+        <button data-dmode="mc_biome" id="mode-mc_biome">MC Biome</button>
+        <select id="detail-mc-select" title="Inferred Minecraft climate channel">
+          <option value="">MC Climate…</option>
+          <option value="mc_temp">MC Temp</option>
+          <option value="mc_humid">MC Humid</option>
+          <option value="mc_cont">MC Cont</option>
+          <option value="mc_erosion">MC Erosion</option>
+          <option value="mc_weird">MC Weird</option>
+          <option value="mc_depth">MC Depth</option>
+        </select>
+        <button id="btn-compare" title="Side-by-side TD Elevation, TD Climate, MC Climate, and MC Biome">Compare 2×2</button>
         <span class="panel-info" id="detail-info">click coarse map to load</span>
       </div>
       <div class="nav-grid">
-        <button class="pan-btn btn-up"    id="detail-up">↑</button>
-        <button class="pan-btn btn-left"  id="detail-left">←</button>
+        <button class="pan-btn btn-up" id="detail-up">↑</button>
+        <button class="pan-btn btn-left" id="detail-left">←</button>
         <div class="map-container" id="detail-container">
           <img id="detail-img" class="map-img" alt="detail map" style="display:none">
+          <div class="compare-grid" id="compare-grid">
+            <div class="cmp-cell" data-panel="tl">
+              <div class="cmp-label">TD Relief</div>
+              <img id="cmp-tl" class="cmp-img" alt="TD relief">
+              <div class="crosshair-h"></div><div class="crosshair-v"></div>
+            </div>
+            <div class="cmp-cell" data-panel="tr">
+              <div class="cmp-label">
+                TD Climate
+                <select id="cmp-tr-mode">
+                  <option value="temperature">Temp</option>
+                  <option value="precip">Precip</option>
+                </select>
+              </div>
+              <img id="cmp-tr" class="cmp-img" alt="TD climate">
+              <div class="crosshair-h"></div><div class="crosshair-v"></div>
+            </div>
+            <div class="cmp-cell" data-panel="bl">
+              <div class="cmp-label">
+                MC Climate
+                <select id="cmp-bl-mode">
+                  <option value="mc_temp">Temp</option>
+                  <option value="mc_humid">Humid</option>
+                  <option value="mc_cont">Cont</option>
+                  <option value="mc_erosion">Erosion</option>
+                  <option value="mc_weird">Weird</option>
+                </select>
+              </div>
+              <img id="cmp-bl" class="cmp-img" alt="MC climate">
+              <div class="crosshair-h"></div><div class="crosshair-v"></div>
+            </div>
+            <div class="cmp-cell" data-panel="br">
+              <div class="cmp-label">MC Biome</div>
+              <img id="cmp-br" class="cmp-img" alt="MC biome">
+              <div class="crosshair-h"></div><div class="crosshair-v"></div>
+            </div>
+          </div>
           <div class="spinner" id="detail-spinner"></div>
           <div class="map-placeholder" id="detail-placeholder">Click coarse map to generate</div>
         </div>
         <button class="pan-btn btn-right" id="detail-right">→</button>
-        <button class="pan-btn btn-down"  id="detail-down">↓</button>
+        <button class="pan-btn btn-down" id="detail-down">↓</button>
       </div>
     </div>
-
-  </div><!-- .map-area -->
-</div><!-- .layout -->
+  </div>
+</div>
 
 <div class="status-bar" id="status-bar">Connecting…</div>
 <div class="hover-tooltip" id="hover-tooltip"></div>
@@ -612,69 +674,114 @@
   const COARSE_WINDOW_MAX = 120;
   const DETAIL_PAN_STEP = 256;
   const DETAIL_SIZE = 1024;
+  const MC_QUANT_SCALE = 10000.0;
 
   const CHANNEL_META = [
-    { ch: 0, name: 'Elev',    unit: 'm',  step: 50,   defMin: -8000, defMax: 8000 },
-    { ch: 2, name: 'Temp',    unit: '°',  step: 1,    defMin: -30,   defMax: 40   },
-    { ch: 3, name: 'T std',   unit: '°',  step: 0.5,  defMin: 0,     defMax: 20   },
-    { ch: 4, name: 'Precip',  unit: '',   step: 10,   defMin: 0,     defMax: 2000 },
-    { ch: 5, name: 'P CV',    unit: '',   step: 1,    defMin: 0,     defMax: 200  },
+    { ch: 0, name: 'Elev',   unit: 'm', step: 50,  defMin: -8000, defMax: 8000 },
+    { ch: 2, name: 'Temp',   unit: '°', step: 1,   defMin: -30,   defMax: 40   },
+    { ch: 3, name: 'T std',  unit: '°', step: 0.5, defMin: 0,     defMax: 20   },
+    { ch: 4, name: 'Precip', unit: '',  step: 10,  defMin: 0,     defMax: 2000 },
+    { ch: 5, name: 'P CV',   unit: '',  step: 1,   defMin: 0,     defMax: 200  },
   ];
+
+  const MC_CHANNEL_LABELS = {
+    mc_biome: 'MC Biome',
+    mc_temp: 'MC Temp',
+    mc_humid: 'MC Humid',
+    mc_cont: 'MC Cont',
+    mc_erosion: 'MC Erosion',
+    mc_weird: 'MC Weird',
+  };
 
   const state = {
     seed: null,
-    channel: 0,
+    seedSigned: null,
+    channel: '0',
     channels: [],
-    nativeResolution: null,
-    coordScale: 1,
+    mcChannels: [],
+    nativeResolution: 30,
+    coordScale: 2,
+    scaleEditable: false,
+    coarseOnly: false,
+    biomeAvailable: false,
     coarseOffsetI: 0,
     coarseOffsetJ: 0,
     coarseWindow: 50,
     coarseData: null,
-    detailRaw: null,
+    coarseBiomes: [],
+    detailBiomes: [],
+    detailMcData: null,
     detailCI: null,
     detailCJ: null,
     detailPanI: 0,
     detailPanJ: 0,
     detailMode: 'relief',
+    compareMode: false,
+    selectedBiomes: new Set(),
   };
 
-  // ── DOM refs ──
-  const seedDisplay     = document.getElementById('seed-display');
-  const seedInput       = document.getElementById('seed-input');
-  const btnSetSeed      = document.getElementById('btn-set-seed');
-  const btnNewSeed      = document.getElementById('btn-new-seed');
-  const channelButtons  = document.getElementById('channel-buttons');
-  const filterEnable    = document.getElementById('filter-enable');
-  const filterChannels  = document.getElementById('filter-channels');
-  const btnStats        = document.getElementById('btn-stats');
+  // DOM refs
+  const modeBadge = document.getElementById('mode-badge');
+  const seedDisplay = document.getElementById('seed-display');
+  const seedUnsigned = document.getElementById('seed-unsigned');
+  const seedInput = document.getElementById('seed-input');
+  const btnSetSeed = document.getElementById('btn-set-seed');
+  const btnNewSeed = document.getElementById('btn-new-seed');
+  const scaleButtons = document.getElementById('scale-buttons');
+  const channelButtons = document.getElementById('channel-buttons');
+  const mcChannelButtons = document.getElementById('mc-channel-buttons');
+  const coarseShade = document.getElementById('coarse-shade');
+  const histPreview = document.getElementById('hist-preview');
+  const histChannel = document.getElementById('hist-channel');
+  const histSqrt = document.getElementById('hist-sqrt');
+  const histBins = document.getElementById('hist-bins');
+  const legendSource = document.getElementById('legend-source');
+  const biomeSearch = document.getElementById('biome-search');
+  const biomeList = document.getElementById('biome-list');
+  const filterEnable = document.getElementById('filter-enable');
+  const filterChannels = document.getElementById('filter-channels');
+  const btnStats = document.getElementById('btn-stats');
   const coarseContainer = document.getElementById('coarse-container');
-  const coarseImg       = document.getElementById('coarse-img');
-  const coarseSpinner   = document.getElementById('coarse-spinner');
+  const coarseImg = document.getElementById('coarse-img');
+  const coarseSpinner = document.getElementById('coarse-spinner');
   const coarsePlaceholder = document.getElementById('coarse-placeholder');
-  const coarseInfo      = document.getElementById('coarse-info');
+  const coarseInfo = document.getElementById('coarse-info');
   const coarseZoomLabel = document.getElementById('coarse-zoom-label');
-  const tileMarker      = document.getElementById('tile-marker');
-  const detailImg       = document.getElementById('detail-img');
-  const detailSpinner   = document.getElementById('detail-spinner');
+  const tileMarker = document.getElementById('tile-marker');
+  const detailImg = document.getElementById('detail-img');
+  const compareGrid = document.getElementById('compare-grid');
+  const cmpTl = document.getElementById('cmp-tl');
+  const cmpTr = document.getElementById('cmp-tr');
+  const cmpBl = document.getElementById('cmp-bl');
+  const cmpBr = document.getElementById('cmp-br');
+  const cmpTrMode = document.getElementById('cmp-tr-mode');
+  const cmpBlMode = document.getElementById('cmp-bl-mode');
+  const detailMcSelect = document.getElementById('detail-mc-select');
+  const btnCompare = document.getElementById('btn-compare');
+  const detailSpinner = document.getElementById('detail-spinner');
   const detailPlaceholder = document.getElementById('detail-placeholder');
-  const detailInfo      = document.getElementById('detail-info');
-  const statusBar       = document.getElementById('status-bar');
-  const tooltip         = document.getElementById('hover-tooltip');
-  const coordRows       = document.getElementById('coord-rows');
-  const coordScaleFill  = document.getElementById('coord-scale-fill');
-  const coordScaleLbl   = document.getElementById('coord-scale-lbl');
-  const coordBlockSize  = document.getElementById('coord-block-size');
+  const detailInfo = document.getElementById('detail-info');
+  const statusBar = document.getElementById('status-bar');
+  const tooltip = document.getElementById('hover-tooltip');
+  const coordRows = document.getElementById('coord-rows');
+  const coordScaleFill = document.getElementById('coord-scale-fill');
+  const coordScaleLbl = document.getElementById('coord-scale-lbl');
+  const coordBlockSize = document.getElementById('coord-block-size');
 
-  function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
+  function clamp(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
+  function coarseBounds() {
+    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
+    return { ci0: oi - w, ci1: oi + w, cj0: oj - w, cj1: oj + w };
+  }
+  function biomeFilterQuery() {
+    if (state.selectedBiomes.size === 0) return '';
+    return '&biome_filter=' + encodeURIComponent(Array.from(state.selectedBiomes).join(','));
   }
 
-  // ── Build filter channel widgets ──
+  // ── Filter sliders ──
   CHANNEL_META.forEach(({ ch, name, unit, step, defMin, defMax }) => {
     const div = document.createElement('div');
     div.className = 'fch';
-    div.id = `fch-${ch}`;
     div.innerHTML = `
       <div class="fch-header">
         <span class="fch-name">${name}</span>
@@ -693,120 +800,105 @@
       <div class="fch-hint" id="fch-${ch}-hint">Click "Load Stats" for accurate ranges</div>
     `;
     filterChannels.appendChild(div);
-
-    const minEl  = document.getElementById(`fch-${ch}-min`);
-    const maxEl  = document.getElementById(`fch-${ch}-max`);
-    const fill   = document.getElementById(`fch-${ch}-fill`);
+    const minEl = document.getElementById(`fch-${ch}-min`);
+    const maxEl = document.getElementById(`fch-${ch}-max`);
+    const fill = document.getElementById(`fch-${ch}-fill`);
     const minVal = document.getElementById(`fch-${ch}-min-val`);
     const maxVal = document.getElementById(`fch-${ch}-max-val`);
-
     function updateFill() {
-      const lo = parseFloat(minEl.value);
-      const hi = parseFloat(maxEl.value);
-      const rangeMin = parseFloat(minEl.min);
-      const rangeMax = parseFloat(minEl.max);
-      const span = rangeMax - rangeMin || 1;
-      fill.style.left  = ((lo - rangeMin) / span * 100) + '%';
+      const lo = parseFloat(minEl.value), hi = parseFloat(maxEl.value);
+      const rMin = parseFloat(minEl.min), rMax = parseFloat(minEl.max);
+      const span = rMax - rMin || 1;
+      fill.style.left = ((lo - rMin) / span * 100) + '%';
       fill.style.width = ((hi - lo) / span * 100) + '%';
       const prec = step < 1 ? 2 : 0;
       minVal.textContent = lo.toFixed(prec) + unit;
       maxVal.textContent = hi.toFixed(prec) + unit;
     }
-
     minEl.addEventListener('input', () => {
       if (parseFloat(minEl.value) > parseFloat(maxEl.value)) maxEl.value = minEl.value;
-      updateFill();
-      debouncedLoadCoarse();
+      updateFill(); debouncedLoadCoarse();
     });
     maxEl.addEventListener('input', () => {
       if (parseFloat(maxEl.value) < parseFloat(minEl.value)) minEl.value = maxEl.value;
-      updateFill();
-      debouncedLoadCoarse();
+      updateFill(); debouncedLoadCoarse();
     });
     div.querySelector('.fch-clear').addEventListener('click', () => {
-      minEl.value = minEl.min;
-      maxEl.value = minEl.max;
-      updateFill();
-      debouncedLoadCoarse();
+      minEl.value = minEl.min; maxEl.value = minEl.max;
+      updateFill(); debouncedLoadCoarse();
     });
-
     updateFill();
   });
 
-  // ── Coordinate helper ──
-  function niceScaleKm(targetKm) {
-    const options = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
-    return options.reduce((best, v) => Math.abs(v - targetKm) < Math.abs(best - targetKm) ? v : best);
+  // ── Scale buttons ──
+  function buildScaleButtons() {
+    scaleButtons.innerHTML = '';
+    for (let s = 1; s <= 6; s++) {
+      const btn = document.createElement('button');
+      btn.textContent = `${s}×`;
+      btn.disabled = !state.scaleEditable;
+      if (s === state.coordScale) btn.classList.add('active');
+      btn.addEventListener('click', async () => {
+        if (!state.scaleEditable || s === state.coordScale) return;
+        const res = await fetch('/api/scale', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scale: s }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        state.coordScale = data.scale;
+        buildScaleButtons();
+        updateCoordScale();
+        loadCoarse();
+        if (state.detailCI !== null && !state.coarseOnly) loadDetail();
+        statusBar.textContent = `Scale set to ${data.scale}× (${(state.nativeResolution / data.scale).toFixed(2)} m/block)`;
+      });
+      scaleButtons.appendChild(btn);
+    }
   }
 
+  // ── Coordinate helper ──
+  function niceScaleKm(targetKm) {
+    const opts = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    return opts.reduce((best, v) => Math.abs(v - targetKm) < Math.abs(best - targetKm) ? v : best);
+  }
   function updateCoordScale() {
     const res = state.nativeResolution;
     if (!res) return;
-    const scale = state.coordScale;
-    const mPerBlock = res / scale;
-    coordBlockSize.textContent = `1 block = ${mPerBlock % 1 === 0 ? mPerBlock : mPerBlock.toFixed(2)} m`;
+    const mPerBlock = res / state.coordScale;
+    coordBlockSize.textContent = `1 block = ${mPerBlock % 1 === 0 ? mPerBlock : mPerBlock.toFixed(2)} m (coarse pixel = ${256 * state.coordScale} blocks)`;
     const totalKm = DETAIL_SIZE * res / 1000;
     const barKm = niceScaleKm(totalKm * 0.25);
     coordScaleFill.style.width = (barKm / totalKm * 100).toFixed(1) + '%';
     coordScaleLbl.textContent = barKm >= 1 ? `${barKm} km` : `${barKm * 1000} m`;
   }
-
-  function updateCoarseZoomLabel() {
-    const size = state.coarseWindow * 2;
-    coarseZoomLabel.textContent = `${size}x${size}`;
-  }
-
-  function setCoarseWindow(nextWindow) {
-    const clamped = clamp(nextWindow, COARSE_WINDOW_MIN, COARSE_WINDOW_MAX);
-    if (clamped === state.coarseWindow) return;
-    state.coarseWindow = clamped;
-    updateCoarseZoomLabel();
-    loadCoarse();
-  }
-
-  let _lastDetailClick = null;
-
   function showDetailCoords(row, col) {
-    const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj, detailRaw } = state;
-    if (ci === null || !detailRaw) return;
-    _lastDetailClick = { row, col };
-    const scale = state.coordScale;
+    const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj } = state;
+    if (ci === null) return;
     const centerI = ci * 256 + pi;
     const centerJ = cj * 256 + pj;
-    const i1x = centerI - detailRaw.h / 2 + row;
-    const j1x = centerJ - detailRaw.w / 2 + col;
-    const mcX = Math.round(j1x * scale);
-    const mcZ = Math.round(i1x * scale);
+    const i1x = centerI - DETAIL_SIZE / 2 + row;
+    const j1x = centerJ - DETAIL_SIZE / 2 + col;
+    const mcX = Math.round(j1x * state.coordScale);
+    const mcZ = Math.round(i1x * state.coordScale);
     const tp = `/tp ${mcX} ~ ${mcZ}`;
-    coordRows.innerHTML = `
-      <div class="coord-xyz">
-        <div class="coord-xy-row"><span class="coord-xy-lbl">x (j)</span><span class="coord-xy-val">${mcX}</span></div>
-        <div class="coord-xy-row"><span class="coord-xy-lbl">z (i)</span><span class="coord-xy-val">${mcZ}</span></div>
-      </div>
-      <div class="coord-tp" id="coord-tp-btn" title="Click to copy">${tp}</div>`;
+    coordRows.innerHTML = `<div style="font-style:normal;color:var(--text);margin-bottom:4px;font-family:monospace;">x=${mcX} &nbsp; z=${mcZ}</div><div class="coord-tp" id="coord-tp-btn" title="Click to copy">${tp}</div>`;
     document.getElementById('coord-tp-btn').addEventListener('click', () => {
       navigator.clipboard.writeText(tp).then(() => {
-        const btn = document.getElementById('coord-tp-btn');
-        btn.classList.add('coord-tp-copied');
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.classList.remove('coord-tp-copied'); btn.textContent = tp; }, 1200);
+        const b = document.getElementById('coord-tp-btn');
+        b.classList.add('coord-tp-copied'); b.textContent = 'Copied!';
+        setTimeout(() => { b.classList.remove('coord-tp-copied'); b.textContent = tp; }, 1200);
       });
     });
   }
 
-  // ── Debounce ──
-  let debounceTimer = null;
-  function debouncedLoadCoarse() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(loadCoarse, 350);
-  }
-
   // ── URL builders ──
   function coarseUrl() {
-    const { seed, channel, coarseOffsetI, coarseOffsetJ, coarseWindow } = state;
-    const ci0 = coarseOffsetI - coarseWindow, ci1 = coarseOffsetI + coarseWindow;
-    const cj0 = coarseOffsetJ - coarseWindow, cj1 = coarseOffsetJ + coarseWindow;
-    let url = `/api/coarse.png?channel=${channel}&ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&_s=${seed}`;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
+    const shade = coarseShade.checked ? 1 : 0;
+    let url = `/api/coarse.png?channel=${encodeURIComponent(state.channel)}&ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&shade=${shade}&_s=${state.seed}`;
+    if (String(state.channel) === 'mc_biome') url += biomeFilterQuery();
     if (filterEnable.checked) {
       CHANNEL_META.forEach(({ ch }) => {
         const minEl = document.getElementById(`fch-${ch}-min`);
@@ -818,64 +910,194 @@
     }
     return url;
   }
-
-  function detailUrl() {
-    const { seed, detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj, detailMode: mode } = state;
-    return `/api/detail.png?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${mode}&_s=${seed}`;
+  function histogramUrl(fmt, opts = {}) {
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
+    const ch = histChannel.value;
+    const sqrt = histSqrt.checked ? 1 : 0;
+    const bins = clamp(parseInt(histBins.value || '60', 10), 10, 256);
+    const w = opts.width || 960;
+    const h = opts.height || 520;
+    const dl = opts.download ? 1 : 0;
+    return `/api/coarse_histogram.${fmt}?ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&channel=${ch}&bins=${bins}&signed_sqrt=${sqrt}&width=${w}&height=${h}&download=${dl}&_s=${state.seed}`;
+  }
+  function detailUrl(mode) {
+    const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj } = state;
+    const shade = coarseShade.checked ? 1 : 0;
+    let url = `/api/detail.png?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&mode=${encodeURIComponent(mode)}&shade=${shade}&_s=${state.seed}&_sc=${state.coordScale}`;
+    if (mode === 'mc_biome') url += biomeFilterQuery();
+    return url;
   }
 
-  // ── Load helpers ──
+  // ── Loaders ──
+  let debounceTimer = null;
+  function debouncedLoadCoarse() {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(loadCoarse, 320);
+  }
+
+  function updateHistogramPreview() {
+    histPreview.src = histogramUrl('svg', { width: 520, height: 300 });
+  }
+
   function loadCoarse() {
     state.coarseData = null;
     coarseImg.classList.add('loading');
     coarseSpinner.classList.add('active');
     coarsePlaceholder.style.display = 'none';
     coarseImg.src = coarseUrl();
+    updateHistogramPreview();
   }
 
   async function loadCoarseData() {
-    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w, seed } = state;
-    const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
     try {
-      const res = await fetch(`/api/coarse_data.json?ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&_s=${seed}`);
-      state.coarseData = await res.json();
+      const [dataRes, bioRes] = await Promise.all([
+        fetch(`/api/coarse_data.json?ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&include_mc=${state.biomeAvailable ? 1 : 0}&_s=${state.seed}&_sc=${state.coordScale}`),
+        state.biomeAvailable ? fetch(`/api/coarse_biomes.json?ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}&_s=${state.seed}&_sc=${state.coordScale}`) : Promise.resolve(null),
+      ]);
+      state.coarseData = await dataRes.json();
+      if (bioRes && bioRes.ok) {
+        const bj = await bioRes.json();
+        state.coarseBiomes = bj.biomes || [];
+      } else {
+        state.coarseBiomes = [];
+      }
+      if (legendSource.value === 'coarse') renderBiomeLegend();
     } catch (_) {}
   }
 
   function loadDetail() {
-    if (state.detailCI === null) return;
-    state.detailRaw = null;
-    detailImg.style.display = 'block';
-    detailImg.classList.add('loading');
+    if (state.detailCI === null || state.coarseOnly) return;
     detailSpinner.classList.add('active');
     detailPlaceholder.style.display = 'none';
-    detailImg.src = detailUrl();
     detailInfo.textContent = `ci=${state.detailCI}, cj=${state.detailCJ} | pan=(${state.detailPanI},${state.detailPanJ})`;
+
+    if (state.compareMode) {
+      detailImg.style.display = 'none';
+      compareGrid.classList.add('active');
+      let pending = 4;
+      const done = () => {
+        if (--pending <= 0) {
+          detailSpinner.classList.remove('active');
+          loadDetailMcRaw();
+        }
+      };
+      // Trigger TL first so it populates the server-side DetailBundle cache before parallel reads.
+      cmpTl.onload = () => {
+        pending = 3;
+        cmpTr.onload = done; cmpTr.onerror = done;
+        cmpBl.onload = done; cmpBl.onerror = done;
+        cmpBr.onload = done; cmpBr.onerror = done;
+        cmpTr.src = detailUrl(cmpTrMode.value);
+        cmpBl.src = detailUrl(cmpBlMode.value);
+        cmpBr.src = detailUrl('mc_biome');
+      };
+      cmpTl.onerror = () => { detailSpinner.classList.remove('active'); };
+      cmpTl.src = detailUrl('relief');
+    } else {
+      compareGrid.classList.remove('active');
+      detailImg.style.display = 'block';
+      detailImg.classList.add('loading');
+      detailImg.src = detailUrl(state.detailMode);
+    }
   }
 
-  async function loadDetailRaw() {
-    if (state.detailCI === null) return;
-    const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj, seed } = state;
+  async function loadDetailMcRaw() {
+    if (state.detailCI === null || state.coarseOnly) return;
+    const { detailCI: ci, detailCJ: cj, detailPanI: pi, detailPanJ: pj } = state;
     try {
-      const res = await fetch(`/api/detail_raw?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&_s=${seed}`);
-      const h = parseInt(res.headers.get('X-Height'));
-      const w = parseInt(res.headers.get('X-Width'));
-      const hasTemp = res.headers.get('X-Has-Temp') === '1';
-      const buf = await res.arrayBuffer();
-      state.detailRaw = {
-        elev: new Int16Array(buf, 0, h * w),
-        temp: hasTemp ? new Float32Array(buf, h * w * 2, h * w) : null,
-        h, w,
-      };
+      const [rawRes, bioRes] = await Promise.all([
+        fetch(`/api/detail_mc_raw?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&_s=${state.seed}&_sc=${state.coordScale}`),
+        state.biomeAvailable ? fetch(`/api/detail_biomes.json?ci=${ci}&cj=${cj}&detail_size=${DETAIL_SIZE}&pan_i=${pi}&pan_j=${pj}&_s=${state.seed}&_sc=${state.coordScale}`) : Promise.resolve(null),
+      ]);
+      if (rawRes.ok) {
+        const gH = parseInt(rawRes.headers.get('X-Grid-H'), 10);
+        const gW = parseInt(rawRes.headers.get('X-Grid-W'), 10);
+        const stride = parseInt(rawRes.headers.get('X-Stride'), 10);
+        const hasClim = rawRes.headers.get('X-Has-Climate') === '1';
+        const hasMc = rawRes.headers.get('X-Has-Mc') === '1';
+        const buf = await rawRes.arrayBuffer();
+        const dv = new DataView(buf);
+        const metaLen = dv.getUint32(0, true);
+        const metaStr = new TextDecoder().decode(new Uint8Array(buf, 4, metaLen));
+        const meta = JSON.parse(metaStr);
+        let off = 4 + metaLen;
+        const gN = gH * gW;
+        const elev = new Int16Array(buf.slice(off, off + gN * 2)); off += gN * 2;
+        let tdTemp = null, tdPrecip = null;
+        if (hasClim) {
+          tdTemp = new Float32Array(buf.slice(off, off + gN * 4)); off += gN * 4;
+          tdPrecip = new Float32Array(buf.slice(off, off + gN * 4)); off += gN * 4;
+        }
+        let surfaceY = null, biomeIdx = null, mcPlanes = null;
+        if (hasMc) {
+          surfaceY = new Int16Array(buf.slice(off, off + gN * 2)); off += gN * 2;
+          biomeIdx = new Uint16Array(buf.slice(off, off + gN * 2)); off += gN * 2;
+          mcPlanes = {
+            temp: new Int16Array(buf.slice(off, off + gN * 2)),
+            humid: new Int16Array(buf.slice(off + gN * 2, off + gN * 4)),
+            cont: new Int16Array(buf.slice(off + gN * 4, off + gN * 6)),
+            erosion: new Int16Array(buf.slice(off + gN * 6, off + gN * 8)),
+            depth: new Int16Array(buf.slice(off + gN * 8, off + gN * 10)),
+            weird: new Int16Array(buf.slice(off + gN * 10, off + gN * 12)),
+          };
+        }
+        state.detailMcData = { gH, gW, stride, meta, elev, tdTemp, tdPrecip, surfaceY, biomeIdx, mcPlanes };
+      }
+      if (bioRes && bioRes.ok) {
+        const bj = await bioRes.json();
+        state.detailBiomes = bj.biomes || [];
+        if (legendSource.value === 'detail') renderBiomeLegend();
+      }
     } catch (_) {}
   }
+
+  // ── Biome legend & filter ──
+  function renderBiomeLegend() {
+    const items = legendSource.value === 'detail' ? state.detailBiomes : state.coarseBiomes;
+    const q = biomeSearch.value.trim().toLowerCase();
+    const filtered = q ? items.filter(b => b.id.toLowerCase().includes(q) || b.name.toLowerCase().includes(q)) : items;
+    if (!filtered.length) {
+      biomeList.innerHTML = `<div style="color:var(--muted);padding:4px;">${items.length ? 'No matching biomes' : 'No biome data yet'}</div>`;
+      return;
+    }
+    biomeList.innerHTML = '';
+    filtered.forEach(b => {
+      const row = document.createElement('div');
+      row.className = 'biome-item' + (state.selectedBiomes.has(b.id) ? ' selected' : '');
+      row.innerHTML = `<span class="biome-swatch" style="background:${b.color}"></span><span class="biome-name" title="${b.id}">${b.name}</span><span class="biome-pct">${(b.fraction * 100).toFixed(1)}%</span>`;
+      row.addEventListener('click', () => {
+        if (state.selectedBiomes.has(b.id)) state.selectedBiomes.delete(b.id);
+        else state.selectedBiomes.add(b.id);
+        renderBiomeLegend();
+        if (String(state.channel) === 'mc_biome') coarseImg.src = coarseUrl();
+        if (state.detailCI !== null && !state.coarseOnly) {
+          if (state.compareMode) cmpBr.src = detailUrl('mc_biome');
+          else if (state.detailMode === 'mc_biome') detailImg.src = detailUrl('mc_biome');
+        }
+      });
+      biomeList.appendChild(row);
+    });
+  }
+
+  document.getElementById('btn-clear-biome-filter').addEventListener('click', () => {
+    state.selectedBiomes.clear();
+    renderBiomeLegend();
+    if (String(state.channel) === 'mc_biome') coarseImg.src = coarseUrl();
+    if (state.detailCI !== null && !state.coarseOnly) {
+      if (state.compareMode) cmpBr.src = detailUrl('mc_biome');
+      else if (state.detailMode === 'mc_biome') detailImg.src = detailUrl('mc_biome');
+    }
+  });
+  legendSource.addEventListener('change', renderBiomeLegend);
+  biomeSearch.addEventListener('input', renderBiomeLegend);
 
   // ── Image events ──
   coarseImg.onload = () => {
     coarseImg.classList.remove('loading');
     coarseSpinner.classList.remove('active');
-    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
-    coarseInfo.textContent = `ci=[${oi-w}…${oi+w}], cj=[${oj-w}…${oj+w}]`;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
+    coarseInfo.textContent = `ci=[${ci0}…${ci1}), cj=[${cj0}…${cj1})`;
     updateTileMarker();
     loadCoarseData();
   };
@@ -887,7 +1109,7 @@
   detailImg.onload = () => {
     detailImg.classList.remove('loading');
     detailSpinner.classList.remove('active');
-    loadDetailRaw();
+    loadDetailMcRaw();
   };
   detailImg.onerror = () => {
     detailImg.classList.remove('loading');
@@ -895,111 +1117,249 @@
     statusBar.textContent = 'Error loading detail map';
   };
 
-  // ── Tile marker ──
   function updateTileMarker() {
     if (state.detailCI === null) { tileMarker.style.display = 'none'; return; }
-    const { detailCI: dci, detailCJ: dcj, coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
-    const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
+    const { detailCI: dci, detailCJ: dcj } = state;
     if (dci < ci0 || dci >= ci1 || dcj < cj0 || dcj >= cj1) { tileMarker.style.display = 'none'; return; }
     const tI = ci1 - ci0, tJ = cj1 - cj0;
-    tileMarker.style.left   = ((dcj - cj0) / tJ * 100) + '%';
-    tileMarker.style.top    = ((dci - ci0) / tI * 100) + '%';
-    tileMarker.style.width  = (1 / tJ * 100) + '%';
+    tileMarker.style.left = ((dcj - cj0) / tJ * 100) + '%';
+    tileMarker.style.top = ((dci - ci0) / tI * 100) + '%';
+    tileMarker.style.width = (1 / tJ * 100) + '%';
     tileMarker.style.height = (1 / tI * 100) + '%';
     tileMarker.style.display = 'block';
   }
 
-  // ── Tooltip helpers ──
+  // ── Tooltips ──
   function showTooltip(e, html) {
     tooltip.innerHTML = html;
     tooltip.style.display = 'block';
-    const x = e.clientX + 18;
+    const x = e.clientX + 16;
     const y = e.clientY - tooltip.offsetHeight / 2;
-    tooltip.style.left = Math.min(x, window.innerWidth  - tooltip.offsetWidth  - 8) + 'px';
-    tooltip.style.top  = Math.max(8, Math.min(y, window.innerHeight - tooltip.offsetHeight - 8)) + 'px';
+    tooltip.style.left = Math.min(x, window.innerWidth - tooltip.offsetWidth - 8) + 'px';
+    tooltip.style.top = Math.max(8, Math.min(y, window.innerHeight - tooltip.offsetHeight - 8)) + 'px';
   }
-
   function hideTooltip() { tooltip.style.display = 'none'; }
 
-  // ── Coarse hover ──
   coarseImg.addEventListener('mousemove', (e) => {
     if (!state.coarseData) return;
-    const { ci0, ci1, cj0, cj1, channels } = state.coarseData;
+    const { ci0, ci1, cj0, cj1, channels, mc } = state.coarseData;
     const rect = coarseImg.getBoundingClientRect();
-    const ci = Math.floor(ci0 + (e.clientY - rect.top)  / rect.height * (ci1 - ci0));
-    const cj = Math.floor(cj0 + (e.clientX - rect.left) / rect.width  * (cj1 - cj0));
+    const ci = Math.floor(ci0 + (e.clientY - rect.top) / rect.height * (ci1 - ci0));
+    const cj = Math.floor(cj0 + (e.clientX - rect.left) / rect.width * (cj1 - cj0));
     const row = ci - ci0, col = cj - cj0;
     if (row < 0 || row >= ci1 - ci0 || col < 0 || col >= cj1 - cj0) return;
-    let html = `<div class="ht-coord">ci=${ci}, cj=${cj}</div>`;
+    let html = `<div class="ht-coord">coarse ci=${ci}, cj=${cj}</div>`;
+    if (mc) {
+      const bi = mc.biome_idx[row][col];
+      html += `<div class="ht-biome"><span class="biome-swatch" style="background:${mc.colors[bi]}"></span><span>${mc.names[bi]}</span></div>`;
+      html += `<div class="ht-coord">${mc.palette[bi]} · y=${mc.surface_y[row][col]}</div>`;
+      html += `<div class="ht-sep"></div>`;
+    }
+    html += `<div class="ht-grid">`;
     Object.entries(channels).forEach(([name, data]) => {
       html += `<div class="ht-row"><span class="ht-label">${name}</span><span class="ht-val">${data[row][col].toFixed(1)}</span></div>`;
     });
+    html += `</div>`;
+    if (mc) {
+      html += `<div class="ht-sep"></div><div class="ht-coord">MC Climate (slope=0 preview)</div><div class="ht-grid">`;
+      html += `<div class="ht-row"><span class="ht-label">T</span><span class="ht-val">${mc.temp[row][col].toFixed(2)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">H</span><span class="ht-val">${mc.humid[row][col].toFixed(2)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">C</span><span class="ht-val">${mc.cont[row][col].toFixed(2)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">E</span><span class="ht-val">${mc.erosion[row][col].toFixed(2)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">W</span><span class="ht-val">${mc.weird[row][col].toFixed(2)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">D</span><span class="ht-val">${mc.depth[row][col].toFixed(2)}</span></div>`;
+      html += `</div>`;
+    }
     showTooltip(e, html);
   });
   coarseImg.addEventListener('mouseleave', hideTooltip);
 
-  // ── Coarse click → load detail ──
   coarseImg.addEventListener('click', (e) => {
-    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
-    const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
     const rect = coarseImg.getBoundingClientRect();
-    state.detailCI = Math.floor(ci0 + (e.clientY - rect.top)  / rect.height * (ci1 - ci0));
-    state.detailCJ = Math.floor(cj0 + (e.clientX - rect.left) / rect.width  * (cj1 - cj0));
+    state.detailCI = Math.floor(ci0 + (e.clientY - rect.top) / rect.height * (ci1 - ci0));
+    state.detailCJ = Math.floor(cj0 + (e.clientX - rect.left) / rect.width * (cj1 - cj0));
     state.detailPanI = 0;
     state.detailPanJ = 0;
     updateTileMarker();
+    if (state.coarseOnly) {
+      statusBar.textContent = `Selected ci=${state.detailCI}, cj=${state.detailCJ} (detail disabled in --coarse-only mode)`;
+      return;
+    }
     loadDetail();
     statusBar.textContent = `Selected tile ci=${state.detailCI}, cj=${state.detailCJ}`;
   });
 
-  // ── Detail hover ──
-  detailImg.addEventListener('mousemove', (e) => {
-    if (!state.detailRaw) return;
-    const { elev, temp, h, w } = state.detailRaw;
-    const rect = detailImg.getBoundingClientRect();
-    const col = Math.floor((e.clientX - rect.left) / rect.width  * w);
-    const row = Math.floor((e.clientY - rect.top)  / rect.height * h);
-    if (row < 0 || row >= h || col < 0 || col >= w) return;
-    const idx = row * w + col;
-    let html = `<div class="ht-row"><span class="ht-label">Elevation</span><span class="ht-val">${elev[idx]} m</span></div>`;
-    if (temp) html += `<div class="ht-row"><span class="ht-label">Temperature</span><span class="ht-val">${temp[idx].toFixed(2)}°</span></div>`;
+  function renderDetailTooltip(e, normRow, normCol) {
+    const d = state.detailMcData;
+    if (!d) return;
+    const gr = clamp(Math.floor(normRow * d.gH), 0, d.gH - 1);
+    const gc = clamp(Math.floor(normCol * d.gW), 0, d.gW - 1);
+    const idx = gr * d.gW + gc;
+    const pxRow = gr * d.stride;
+    const pxCol = gc * d.stride;
+    const mcX = Math.round((state.detailCJ * 256 + state.detailPanJ - DETAIL_SIZE / 2 + pxCol) * state.coordScale);
+    const mcZ = Math.round((state.detailCI * 256 + state.detailPanI - DETAIL_SIZE / 2 + pxRow) * state.coordScale);
+
+    let html = `<div class="ht-coord">x=${mcX}, z=${mcZ}</div>`;
+    if (d.biomeIdx && d.meta.palette.length) {
+      const bi = d.biomeIdx[idx];
+      html += `<div class="ht-biome"><span class="biome-swatch" style="background:${d.meta.colors[bi]}"></span><span>${d.meta.names[bi]}</span></div>`;
+      html += `<div class="ht-coord">${d.meta.palette[bi]} · y=${d.surfaceY[idx]}</div>`;
+      html += `<div class="ht-sep"></div>`;
+    }
+    html += `<div class="ht-row"><span class="ht-label">TD Elev</span><span class="ht-val">${d.elev[idx]} m</span></div>`;
+    if (d.tdTemp) html += `<div class="ht-row"><span class="ht-label">TD Temp</span><span class="ht-val">${d.tdTemp[idx].toFixed(2)}°C</span></div>`;
+    if (d.tdPrecip) html += `<div class="ht-row"><span class="ht-label">TD Precip</span><span class="ht-val">${d.tdPrecip[idx].toFixed(0)}</span></div>`;
+    if (d.mcPlanes) {
+      html += `<div class="ht-sep"></div><div class="ht-coord">MC 6D Climate</div><div class="ht-grid">`;
+      html += `<div class="ht-row"><span class="ht-label">T</span><span class="ht-val">${(d.mcPlanes.temp[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">H</span><span class="ht-val">${(d.mcPlanes.humid[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">C</span><span class="ht-val">${(d.mcPlanes.cont[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">E</span><span class="ht-val">${(d.mcPlanes.erosion[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">W</span><span class="ht-val">${(d.mcPlanes.weird[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `<div class="ht-row"><span class="ht-label">D</span><span class="ht-val">${(d.mcPlanes.depth[idx] / MC_QUANT_SCALE).toFixed(3)}</span></div>`;
+      html += `</div>`;
+    }
     showTooltip(e, html);
+  }
+
+  detailImg.addEventListener('mousemove', (e) => {
+    const rect = detailImg.getBoundingClientRect();
+    renderDetailTooltip(e, (e.clientY - rect.top) / rect.height, (e.clientX - rect.left) / rect.width);
   });
   detailImg.addEventListener('mouseleave', hideTooltip);
-
   detailImg.addEventListener('click', (e) => {
-    if (!state.detailRaw) return;
-    const { h, w } = state.detailRaw;
     const rect = detailImg.getBoundingClientRect();
-    const col = Math.floor((e.clientX - rect.left) / rect.width  * w);
-    const row = Math.floor((e.clientY - rect.top)  / rect.height * h);
-    if (row < 0 || row >= h || col < 0 || col >= w) return;
-    showDetailCoords(row, col);
+    const row = Math.floor((e.clientY - rect.top) / rect.height * DETAIL_SIZE);
+    const col = Math.floor((e.clientX - rect.left) / rect.width * DETAIL_SIZE);
+    showDetailCoords(clamp(row, 0, DETAIL_SIZE - 1), clamp(col, 0, DETAIL_SIZE - 1));
   });
 
+  // Linked crosshairs across Compare 2x2 cells
+  function updateCrosshairs(normRow, normCol, show) {
+    compareGrid.querySelectorAll('.cmp-cell').forEach(cell => {
+      const h = cell.querySelector('.crosshair-h');
+      const v = cell.querySelector('.crosshair-v');
+      if (!show) { h.style.display = 'none'; v.style.display = 'none'; return; }
+      h.style.display = 'block';
+      v.style.display = 'block';
+      h.style.top = (normRow * 100) + '%';
+      v.style.left = (normCol * 100) + '%';
+    });
+  }
+  compareGrid.querySelectorAll('.cmp-img').forEach(img => {
+    img.addEventListener('mousemove', (e) => {
+      const rect = img.getBoundingClientRect();
+      const nr = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      const nc = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      updateCrosshairs(nr, nc, true);
+      renderDetailTooltip(e, nr, nc);
+    });
+    img.addEventListener('mouseleave', () => {
+      updateCrosshairs(0, 0, false);
+      hideTooltip();
+    });
+    img.addEventListener('click', (e) => {
+      const rect = img.getBoundingClientRect();
+      const row = Math.floor((e.clientY - rect.top) / rect.height * DETAIL_SIZE);
+      const col = Math.floor((e.clientX - rect.left) / rect.width * DETAIL_SIZE);
+      showDetailCoords(clamp(row, 0, DETAIL_SIZE - 1), clamp(col, 0, DETAIL_SIZE - 1));
+    });
+  });
+
+  cmpTrMode.addEventListener('change', () => { if (state.detailCI !== null && state.compareMode) cmpTr.src = detailUrl(cmpTrMode.value); });
+  cmpBlMode.addEventListener('change', () => { if (state.detailCI !== null && state.compareMode) cmpBl.src = detailUrl(cmpBlMode.value); });
+
   // ── Channel buttons ──
-  function buildChannelButtons(names) {
+  function setActiveCoarseButton() {
+    channelButtons.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.ch === String(state.channel)));
+    mcChannelButtons.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.ch === String(state.channel)));
+  }
+  function buildChannelButtons(names, mcNames) {
     channelButtons.innerHTML = '';
     names.forEach((name, i) => {
       const btn = document.createElement('button');
       btn.textContent = name;
-      if (i === state.channel) btn.classList.add('active');
+      btn.dataset.ch = String(i);
       btn.addEventListener('click', () => {
-        state.channel = i;
-        channelButtons.querySelectorAll('button').forEach((b, j) => b.classList.toggle('active', j === i));
+        state.channel = String(i);
+        setActiveCoarseButton();
         loadCoarse();
       });
       channelButtons.appendChild(btn);
     });
+    mcChannelButtons.innerHTML = '';
+    (mcNames || []).forEach(key => {
+      const btn = document.createElement('button');
+      btn.textContent = MC_CHANNEL_LABELS[key] || key;
+      btn.dataset.ch = key;
+      btn.disabled = !state.biomeAvailable;
+      btn.addEventListener('click', () => {
+        state.channel = key;
+        setActiveCoarseButton();
+        loadCoarse();
+      });
+      mcChannelButtons.appendChild(btn);
+    });
+    setActiveCoarseButton();
   }
 
-  // ── Detail mode ──
-  ['relief', 'elevation', 'temperature'].forEach(mode => {
-    document.getElementById(`mode-${mode}`).addEventListener('click', () => {
-      state.detailMode = mode;
-      ['relief','elevation','temperature'].forEach(m =>
-        document.getElementById(`mode-${m}`).classList.toggle('active', m === mode));
+  coarseShade.addEventListener('change', () => {
+    if (String(state.channel) === 'mc_biome') coarseImg.src = coarseUrl();
+    if (state.detailCI !== null && !state.coarseOnly) {
+      if (state.compareMode) cmpBr.src = detailUrl('mc_biome');
+      else if (state.detailMode === 'mc_biome') detailImg.src = detailUrl('mc_biome');
+    }
+  });
+
+  // ── Detail modes ──
+  function setDetailModeUI() {
+    document.querySelectorAll('[data-dmode]').forEach(btn => {
+      btn.classList.toggle('active', !state.compareMode && btn.dataset.dmode === state.detailMode);
+    });
+    btnCompare.classList.toggle('active', state.compareMode);
+    if (!state.detailMode.startsWith('mc_') || state.detailMode === 'mc_biome') {
+      detailMcSelect.value = '';
+    }
+  }
+  document.querySelectorAll('[data-dmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.compareMode = false;
+      state.detailMode = btn.dataset.dmode;
+      setDetailModeUI();
+      if (state.detailMode === 'mc_biome' && state.detailBiomes.length) {
+        legendSource.value = 'detail'; renderBiomeLegend();
+      }
       loadDetail();
+    });
+  });
+  detailMcSelect.addEventListener('change', () => {
+    if (!detailMcSelect.value) return;
+    state.compareMode = false;
+    state.detailMode = detailMcSelect.value;
+    setDetailModeUI();
+    loadDetail();
+  });
+  btnCompare.addEventListener('click', () => {
+    state.compareMode = !state.compareMode;
+    setDetailModeUI();
+    if (state.compareMode && state.detailBiomes.length) {
+      legendSource.value = 'detail'; renderBiomeLegend();
+    }
+    loadDetail();
+  });
+
+  // ── Histogram controls ──
+  histChannel.addEventListener('change', updateHistogramPreview);
+  histSqrt.addEventListener('change', updateHistogramPreview);
+  histBins.addEventListener('change', updateHistogramPreview);
+  ['png', 'svg', 'csv', 'json'].forEach(fmt => {
+    document.getElementById(`dl-hist-${fmt}`).addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = histogramUrl(fmt, { download: true });
+      a.click();
     });
   });
 
@@ -1013,80 +1373,83 @@
       body: JSON.stringify({ seed: v }),
     });
     const data = await res.json();
+    if (!res.ok) { statusBar.textContent = `Seed error: ${data.error}`; return; }
     state.seed = data.seed;
-    seedDisplay.textContent = data.seed;
+    state.seedSigned = data.seed_signed ?? data.seed;
+    seedDisplay.textContent = state.seedSigned;
+    seedUnsigned.textContent = `u64: ${data.seed}`;
     seedInput.value = '';
     resetDetail();
     loadCoarse();
-    statusBar.textContent = `Seed set to ${data.seed}`;
+    statusBar.textContent = `Seed set to ${state.seedSigned}`;
   });
-
   btnNewSeed.addEventListener('click', async () => {
     const res = await fetch('/api/new_seed', { method: 'POST' });
     const data = await res.json();
     state.seed = data.seed;
-    seedDisplay.textContent = data.seed;
+    state.seedSigned = data.seed_signed ?? data.seed;
+    seedDisplay.textContent = state.seedSigned;
+    seedUnsigned.textContent = `u64: ${data.seed}`;
     resetDetail();
     loadCoarse();
-    statusBar.textContent = `New seed: ${data.seed}`;
+    statusBar.textContent = `New seed: ${state.seedSigned}`;
   });
-
   function resetDetail() {
     state.detailCI = state.detailCJ = null;
     state.detailPanI = state.detailPanJ = 0;
-    state.detailRaw = null;
+    state.detailMcData = null;
+    state.detailBiomes = [];
     detailImg.style.display = 'none';
+    compareGrid.classList.remove('active');
     detailPlaceholder.style.display = '';
-    detailInfo.textContent = 'click coarse map to load';
+    detailInfo.textContent = state.coarseOnly ? 'disabled in --coarse-only mode' : 'click coarse map to load';
     tileMarker.style.display = 'none';
   }
 
-  // ── Filter toggle ──
+  // ── Numeric filter ──
   filterEnable.addEventListener('change', loadCoarse);
-
-  // ── Stats ──
   btnStats.addEventListener('click', async () => {
-    const { coarseOffsetI: oi, coarseOffsetJ: oj, coarseWindow: w } = state;
-    const ci0 = oi - w, ci1 = oi + w, cj0 = oj - w, cj1 = oj + w;
+    const { ci0, ci1, cj0, cj1 } = coarseBounds();
     const res = await fetch(`/api/coarse_stats?ci0=${ci0}&ci1=${ci1}&cj0=${cj0}&cj1=${cj1}`);
     const data = await res.json();
     CHANNEL_META.forEach(({ ch, step }) => {
       if (!data[ch]) return;
       const minEl = document.getElementById(`fch-${ch}-min`);
       const maxEl = document.getElementById(`fch-${ch}-max`);
-      const hint  = document.getElementById(`fch-${ch}-hint`);
+      const hint = document.getElementById(`fch-${ch}-hint`);
       minEl.min = minEl.value = data[ch].min;
-      minEl.max = data[ch].max;
-      minEl.step = step;
+      minEl.max = data[ch].max; minEl.step = step;
       maxEl.min = data[ch].min;
-      maxEl.max = maxEl.value = data[ch].max;
-      maxEl.step = step;
+      maxEl.max = maxEl.value = data[ch].max; maxEl.step = step;
       if (hint) hint.style.display = 'none';
-      // trigger fill update
       minEl.dispatchEvent(new Event('input'));
     });
-    const parts = Object.values(data).map(s => `${s.name}: [${s.min}, ${s.max}]`);
-    statusBar.textContent = 'Stats — ' + parts.join('  |  ');
+    statusBar.textContent = 'Stats — ' + Object.values(data).map(s => `${s.name}: [${s.min}, ${s.max}]`).join(' | ');
   });
 
-  // ── Pan ──
-  document.getElementById('coarse-up').addEventListener('click',    () => { state.coarseOffsetI -= COARSE_PAN_STEP; loadCoarse(); });
-  document.getElementById('coarse-down').addEventListener('click',  () => { state.coarseOffsetI += COARSE_PAN_STEP; loadCoarse(); });
-  document.getElementById('coarse-left').addEventListener('click',  () => { state.coarseOffsetJ -= COARSE_PAN_STEP; loadCoarse(); });
+  // ── Pan & Zoom ──
+  function setCoarseWindow(nextWindow) {
+    const clamped = clamp(nextWindow, COARSE_WINDOW_MIN, COARSE_WINDOW_MAX);
+    if (clamped === state.coarseWindow) return;
+    state.coarseWindow = clamped;
+    coarseZoomLabel.textContent = `${clamped * 2}×${clamped * 2}`;
+    loadCoarse();
+  }
+  document.getElementById('coarse-up').addEventListener('click', () => { state.coarseOffsetI -= COARSE_PAN_STEP; loadCoarse(); });
+  document.getElementById('coarse-down').addEventListener('click', () => { state.coarseOffsetI += COARSE_PAN_STEP; loadCoarse(); });
+  document.getElementById('coarse-left').addEventListener('click', () => { state.coarseOffsetJ -= COARSE_PAN_STEP; loadCoarse(); });
   document.getElementById('coarse-right').addEventListener('click', () => { state.coarseOffsetJ += COARSE_PAN_STEP; loadCoarse(); });
   document.getElementById('coarse-zoom-in').addEventListener('click', () => setCoarseWindow(Math.round(state.coarseWindow * 0.8)));
   document.getElementById('coarse-zoom-out').addEventListener('click', () => setCoarseWindow(Math.round(state.coarseWindow * 1.25)));
-
   coarseContainer.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 0.85 : 1.15;
-    setCoarseWindow(Math.round(state.coarseWindow * factor));
+    setCoarseWindow(Math.round(state.coarseWindow * (e.deltaY < 0 ? 0.85 : 1.15)));
   }, { passive: false });
 
-  document.getElementById('detail-up').addEventListener('click',    () => { if (state.detailCI !== null) { state.detailPanI -= DETAIL_PAN_STEP; loadDetail(); } });
-  document.getElementById('detail-down').addEventListener('click',  () => { if (state.detailCI !== null) { state.detailPanI += DETAIL_PAN_STEP; loadDetail(); } });
-  document.getElementById('detail-left').addEventListener('click',  () => { if (state.detailCI !== null) { state.detailPanJ -= DETAIL_PAN_STEP; loadDetail(); } });
-  document.getElementById('detail-right').addEventListener('click', () => { if (state.detailCI !== null) { state.detailPanJ += DETAIL_PAN_STEP; loadDetail(); } });
+  document.getElementById('detail-up').addEventListener('click', () => { if (state.detailCI !== null && !state.coarseOnly) { state.detailPanI -= DETAIL_PAN_STEP; loadDetail(); } });
+  document.getElementById('detail-down').addEventListener('click', () => { if (state.detailCI !== null && !state.coarseOnly) { state.detailPanI += DETAIL_PAN_STEP; loadDetail(); } });
+  document.getElementById('detail-left').addEventListener('click', () => { if (state.detailCI !== null && !state.coarseOnly) { state.detailPanJ -= DETAIL_PAN_STEP; loadDetail(); } });
+  document.getElementById('detail-right').addEventListener('click', () => { if (state.detailCI !== null && !state.coarseOnly) { state.detailPanJ += DETAIL_PAN_STEP; loadDetail(); } });
 
   // ── Init ──
   async function init() {
@@ -1094,21 +1457,33 @@
       const res = await fetch('/api/status');
       const data = await res.json();
       state.seed = data.seed;
-      state.channels = data.channels;
-      state.nativeResolution = data.native_resolution ?? state.nativeResolution;
-      // Scale is fixed to the mod's configured value (blocks per native pixel)
-      state.coordScale = data.scale || 1;
-      seedDisplay.textContent = data.seed;
-      buildChannelButtons(data.channels);
+      state.seedSigned = data.seed_signed ?? data.seed;
+      state.channels = data.channels || [];
+      state.mcChannels = data.mc_channels || [];
+      state.nativeResolution = data.native_resolution ?? 30;
+      state.coordScale = data.scale || 2;
+      state.scaleEditable = !!data.scale_editable;
+      state.coarseOnly = !!data.coarse_only;
+      state.biomeAvailable = !!data.biome_available;
+
+      seedDisplay.textContent = state.seedSigned;
+      seedUnsigned.textContent = `u64: ${data.seed}`;
+      if (state.coarseOnly) {
+        modeBadge.textContent = 'Coarse-only';
+        modeBadge.classList.add('warn');
+        detailPlaceholder.textContent = 'Detail map disabled in --coarse-only mode (base & decoder models not loaded). Restart without --coarse-only for full detail tiles.';
+        detailInfo.textContent = 'coarse-only mode';
+      }
+      buildScaleButtons();
+      buildChannelButtons(state.channels, state.mcChannels);
       updateCoordScale();
-      updateCoarseZoomLabel();
-      statusBar.textContent = `Connected — seed ${data.seed} | scale ${data.scale}×`;
+      coarseZoomLabel.textContent = `${state.coarseWindow * 2}×${state.coarseWindow * 2}`;
+      statusBar.textContent = `Connected — seed ${state.seedSigned} | scale ${data.scale}× | biome=${state.biomeAvailable ? 'ready' : 'unavailable'}${state.coarseOnly ? ' | coarse-only' : ''}`;
       loadCoarse();
     } catch (e) {
       statusBar.textContent = 'Failed to connect to server';
     }
   }
-
   init();
 </script>
 </body>
