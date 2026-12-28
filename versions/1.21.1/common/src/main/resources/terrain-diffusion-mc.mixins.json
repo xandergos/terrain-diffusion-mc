@@ -1,0 +1,30 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.xandergos.terraindiffusionmc.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BiomeMixin",
+    "ExplorerMapMixin",
+    "MinecraftServerMixin",
+    "TerrainChunkMixin",
+    "CarvingContextMixin",
+    "WorldCarverMixin",
+    "OreHeightMixin",
+    "ColdLakeMixin",
+    "UndergroundStructureMixin",
+    "TravelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  },
+  "client": [
+    "client.PresetEditorMixin",
+    "client.ClientScaleMixin",
+    "client.CloudMixin",
+    "client.BoatMixin"
+  ]
+}

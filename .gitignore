@@ -1,0 +1,15 @@
+.gradle/
+build/
+out/
+runs/
+run/
+logs/
+config/
+crash-reports/
+.idea/
+*.iml
+*.class
+*.onnx
+*.part
+*.jar
+!gradle-wrapper.jar

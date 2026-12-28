@@ -1,0 +1,99 @@
+import java.security.MessageDigest
+
+// Both template roots use exactly the same Java, loader adapters and runtime.
+def shared = file('../../common/src')
+def adapters = file('../../loaders')
+def ortVersion = '1.32.0'
+def ort = "com.microsoft.onnxruntime:onnxruntime:${ortVersion}"
+ext.terrainOrt = ort
+def epPackage = 'microsoft.ml.onnxruntime.ep.webgpu'
+def epVersion = '0.6.0'
+
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = 'MicrosoftWebGPU'
+                url = uri('https://api.nuget.org/v3-flatcontainer/')
+                patternLayout { artifact '[artifact]/[revision]/[artifact].[revision].[ext]' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule('nuget', epPackage) }
+    }
+}
+configurations {
+    nativeWebGpu { transitive = false }
+    javaRuntime { transitive = false }
+}
+dependencies {
+    nativeWebGpu "nuget:${epPackage}:${epVersion}@nupkg"
+    javaRuntime ort
+}
+def verify = { File f, String expected ->
+    def sha = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { input ->
+        byte[] buffer = new byte[131072]
+        int n
+        while ((n = input.read(buffer)) != -1) sha.update(buffer, 0, n)
+    }
+    if (sha.digest().encodeHex().toString() != expected) throw new GradleException("Unexpected digest for ${f.name}")
+}
+
+def output = layout.buildDirectory.dir('verified-runtime')
+def prepare = tasks.register('prepareRuntime') {
+    inputs.files(configurations.nativeWebGpu, configurations.javaRuntime)
+    outputs.dir(output)
+    doLast {
+        def ep = configurations.nativeWebGpu.singleFile
+        def core = configurations.javaRuntime.singleFile
+        verify(ep, 'ec1123d85edff3dd4aa6ed40adcf55df6d69c60319f4430732d930e3db5f83e7')
+        verify(core, '5f14563a52ac9dd5166c18b18ce837fd7589d4834e76e4e552c7b053d4b0538c')
+        project.sync {
+            into output
+            from(zipTree(ep)) {
+                include 'runtimes/linux-x64/native/*.so', 'runtimes/linux-arm64/native/*.so',
+                    'runtimes/osx-arm64/native/*.dylib', 'runtimes/win-x64/native/**/*.dll',
+                    'LICENSE', 'ThirdPartyNotices.txt'
+                into 'td-webgpu'
+            }
+        }
+    }
+}
+
+subprojects { p ->
+    p.pluginManager.withPlugin('java') {
+        p.tasks.withType(JavaExec).configureEach { environment 'ORT_DISABLE_TELEMETRY', '1' }
+        p.repositories.mavenCentral()
+        p.sourceSets.main.java.srcDir(new File(shared, 'main/java'))
+        p.sourceSets.main.resources.srcDir(new File(shared, 'main/resources'))
+        p.sourceSets.main.resources.srcDir(prepare)
+        if (p.name != 'common') {
+            p.sourceSets.main.java.srcDir(new File(adapters, p.name + '/src/main/java'))
+            p.sourceSets.main.resources.srcDir(new File(adapters, p.name + '/src/main/resources'))
+        }
+        p.dependencies.add('implementation', ort)
+        p.tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+            options.release.set(p.java_version.toInteger())
+            dependsOn prepare
+        }
+        p.tasks.withType(AbstractArchiveTask).configureEach {
+            preserveFileTimestamps = false
+            reproducibleFileOrder = true
+        }
+        p.tasks.withType(Jar).configureEach { if (name == 'sourcesJar') exclude 'td-webgpu/**' }
+        p.tasks.withType(Javadoc).configureEach { enabled = false }
+    }
+    p.pluginManager.withPlugin('net.neoforged.moddev') {
+        if (p.name == 'neoforge') {
+            p.dependencies.add('jarJar', ort) {
+                version {
+                    strictly "[${ortVersion},1.32.1)"
+                    prefer ortVersion
+                }
+            }
+        }
+    }
+}

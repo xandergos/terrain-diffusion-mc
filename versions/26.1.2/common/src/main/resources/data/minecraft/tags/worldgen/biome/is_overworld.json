@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "terrain-diffusion-mc:dry_grassland",
+    "terrain-diffusion-mc:forest_sparse",
+    "terrain-diffusion-mc:taiga_sparse",
+    "terrain-diffusion-mc:snowy_taiga_sparse"
+  ]
+}

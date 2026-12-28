@@ -1,0 +1,19 @@
+{
+  "generator.terrain-diffusion-mc.terrain_diffusion": "Terrain Diffusion",
+  "biome.terrain-diffusion-mc.forest_sparse": "Forêt clairsemée",
+  "biome.terrain-diffusion-mc.taiga_sparse": "Taïga clairsemée",
+  "biome.terrain-diffusion-mc.snowy_taiga_sparse": "Taïga enneigée clairsemée",
+  "biome.terrain-diffusion-mc.dry_grassland": "Prairie sèche",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_1": "Terrain Diffusion ×1",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_2": "Terrain Diffusion ×2",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_3": "Terrain Diffusion ×3",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_4": "Terrain Diffusion ×4",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_5": "Terrain Diffusion ×5",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_6": "Terrain Diffusion ×6",
+  "td.world.scale": "Échelle du monde (1 à 6)",
+  "td.world.title": "Paramètres de Terrain Diffusion",
+  "td.world.depth": "Profondeur du monde à Y = %s",
+  "td.world.invalid": "Entre un chiffre de 1 à 6",
+  "td.world.caves.on": "Grottes activées",
+  "td.world.caves.off": "Grottes désactivées"
+}
