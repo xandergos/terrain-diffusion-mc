@@ -1,161 +1,185 @@
-# Terrain Diffusion Fabric Mod [[Modrinth]](https://modrinth.com/mod/terrain-diffusion)
+# Terrain Diffusion for Minecraft
 
-#### UPDATE: The research behind this mod has been accepted to SIGGRAPH 2026, the world's premier graphics conference! That means the research was officially peer reviewed and recognized as a significant contribution to the field. Enjoy the mod!
+[Modrinth](https://modrinth.com/mod/terrain-diffusion) · [Releases](https://github.com/xandergos/terrain-diffusion-mc/releases) · [Building from Source](#building-from-source) · [Issues](https://github.com/xandergos/terrain-diffusion-mc/issues)
 
-This is a Minecraft Fabric mod integrating [Terrain Diffusion](https://github.com/xandergos/terrain-diffusion).
+This mod uses [Terrain Diffusion](https://github.com/xandergos/terrain-diffusion) to generate landscapes in Minecraft Java Edition on **Fabric** and **NeoForge**. Explore mountain ranges, follow braided rivers through lakes to the coast, or scout a seed in the built-in terrain explorer.
+
+> The research behind this mod was accepted at **SIGGRAPH 2026**.
 
 ## Which version should I use?
 
-Three builds are available on the [Releases](https://github.com/xandergos/terrain-diffusion-mc/releases) page:
+**Choose one JAR for your Minecraft version and mod loader.** All four builds of the 2.5.0 release candidate use **WebGPU with automatic CPU fallback**. The same JAR works across supported operating systems and GPU brands.
 
-**The CPU build is slow unless you are on MacOS.**
+| Minecraft | Java | Fabric Loader | Fabric API | NeoForge |
+| --- | --- | --- | --- | --- |
+| 1.21.1 | 21 | `0.16.9` | `0.109.0+1.21.1` | `21.1.80` |
+| 26.1.2 | 25 | `0.18.6` | `0.145.4+26.1.2` | `26.1.2.7-beta` |
 
-| Build                     | Supports                    | Setup required                          |
-|---------------------------| --------------------------- | --------------------------------------- |
-| **Windows** (recommended) | Windows with any modern GPU | None                                    |
-| **CUDA**                  | NVIDIA GPUs                 | [CUDA + cuDNN install](CUDA_INSTALL.md) |
-| **CPU**                   | Everything else             | None                                    |
+The table lists the versions used to build the mod. For example, if you play Minecraft 1.21.1 on Fabric, download `TerrainDiffusion-1.21.1-Fabric-<version>.jar` whether you use an AMD, Intel, NVIDIA or Apple GPU.
 
-> **Mac users:** the CPU build automatically uses CoreML for hardware acceleration on Apple Silicon. No extra setup is needed.
+### GPU acceleration and CPU fallback
 
-Use the `-cuda` build only if you are on Linux, or have an NVIDIA GPU and prefer CUDA (may improve performance).
+The mod currently uses ONNX Runtime’s **native WebGPU** provider for terrain inference. With the default `inference.device=auto` setting, it tries WebGPU first. If no compatible GPU is available, it uses the CPU. If a model fails on the GPU, it retries that stage on the CPU. CPU generation can take considerably longer.
 
-## Requirements
+| Operating system | Architectures included in each JAR |
+| --- | --- |
+| Windows | x64 |
+| Linux | x64, ARM64 |
+| macOS | Apple Silicon (ARM64) |
 
-- Minecraft with [Fabric](https://fabricmc.net/) and the [Fabric API Mod](https://modrinth.com/mod/fabric-api) installed
-- Windows with a GPU OR Linux with an NVIDIA GPU is strongly recommended. CPU inference works but is very slow.
-- VRAM (GPU RAM) needed: 1.5GB
-- RAM needed: 2.5GB (May need to increase Minecraft's RAM allocation)
+GPU acceleration depends on your graphics driver and the features your GPU exposes to WebGPU. The CPU fallback also requires a compatible native runtime. Intel Macs and native Windows ARM64 are currently outside the packaged targets.
 
-## Usage
+You do not need to install CUDA, cuDNN or a separate GPU runtime. To see which device the mod actually used, look in `logs/latest.log` for messages such as `ONNX decoder ready on WebGPU` or `ONNX decoder ready on CPU`.
 
-**If using CUDA build:** First see [CUDA_INSTALL.md](CUDA_INSTALL.md).
+## Installation and first launch
 
-1. Download the mod jar from [Releases](https://github.com/xandergos/terrain-diffusion-mc/releases) for your Minecraft version and place it in your Minecraft `mods/` folder. Make sure the Minecraft version matches.
-2. Launch Minecraft, at least once online to download the models (~2.5GB).
-3. Create a world, and select the **Terrain Diffusion** world type. Click **Customize** to set the `World Scale` (see [Per-world settings](#per-world-settings) below).
-4. The mod will search for a land spawn point near the world origin automatically. If the area around (0, 0) is entirely ocean, it may take a moment to find land. Use `/td-explore` (see below) to scout the world further.
+1. Install [Fabric Loader](https://fabricmc.net/) and [Fabric API](https://modrinth.com/mod/fabric-api), or install [NeoForge](https://neoforged.net/) for your Minecraft version.
+2. Download the matching mod JAR from [Releases](https://github.com/xandergos/terrain-diffusion-mc/releases) or [Modrinth](https://modrinth.com/mod/terrain-diffusion). Remove older Terrain Diffusion JARs and put the new file in your instance’s `mods/` folder.
+3. Open **Create New World → World**, select **Terrain Diffusion**, then click **Customize** to choose your [per-world settings](#per-world-settings).
+4. Create the world. The first time the server opens a Terrain Diffusion world, it downloads about **2.28 GB** of [official model files](https://huggingface.co/xandergos/terrain-diffusion-30m-onnx). Allow extra disk space for caches. Finding a land spawn can take a little longer if the origin is in the ocean.
 
-## Exploring the World
+In singleplayer, the built-in server runs on your computer. When you join a dedicated server, the server handles inference and model downloads.
 
-The mod includes a built-in terrain explorer web UI. Run the `/td-explore` command in-game; it will print a clickable link (e.g. `http://localhost:19801`) that opens an interactive map in your browser. Click the map on the left to open a "detailed view". Click the detailed view to get coordinates in the bottom left. You can also filter for certain climates.
+### Per-world settings
 
-Use the explorer to scout continents, mountains, islands, and other interesting terrain before venturing out in Minecraft.
+| Setting | Default | Effect |
+| --- | --- | --- |
+| World scale | `2` | Choose an integer from `1` to `6`. Each block represents `30 ÷ scale` meters of terrain. |
+| World floor | `Y = -64` | Choose `Y = -192` for 128 extra blocks underground. |
+| Caves | Enabled | Disable cave generation for a solid underground. |
+
+Scale 2 gives you 15 meters per block. At scale 6, the same landscape spans three times as many blocks in each horizontal direction. Mountains also grow taller, which can increase memory use and chunk generation time. Your choices are saved with the world.
+
+### Dedicated servers
+
+For a **new world**, set `level-type` in `server.properties` before starting the server. This example uses scale 2, the standard floor and caves.
+
+```properties
+level-type=terrain-diffusion-mc\:terrain_diffusion_scale_2
+```
+
+Replace `2` with the desired scale. Insert `deep_` before `scale` for a floor at Y = -192 and append `_solid` to disable caves. For example, `terrain-diffusion-mc\:terrain_diffusion_deep_scale_6_solid` combines all three options.
+
+## Exploring the world
+
+Run `/td-explore` in-game and open the link in chat. The overview starts at the X and Z coordinates where you ran the command.
+
+1. Click the overview on the left to inspect an area. Use the climate filters to narrow your search.
+2. In the **Detail Map**, choose **Relief** for raw elevation or **Biomes** for the biome legend, rivers and lakes.
+3. Click the detail map to get a `/tp X Y Z` command. Click the command to copy it.
+
+Views from 256 to 1,024 blocks use the same detailed terrain as chunk generation. The 4,096 and 8,192 block views are regional estimates. Zoom in to check a river or shoreline.
+
+The explorer listens on `127.0.0.1:19801` by default. On a dedicated server, the command requires operator permissions and the link points to the server machine.
 
 ## Configuration
 
-Edit `config/terrain-diffusion-mc.properties` (created automatically on first launch):
+The mod creates [`config/terrain-diffusion-mc.properties`](common/src/main/resources/terrain-diffusion-mc.properties) on first launch. Edit it on the machine generating the world, then restart Minecraft or the server.
 
-```
-# Terrain Diffusion MC configuration
+```properties
+# auto tries WebGPU first. Use cpu to skip GPU discovery.
+inference.device=auto
+inference.gpu_index=0
 
-# Inference device: "cpu", "gpu", or "auto" (try GPU first then fall back to CPU).
-# "gpu" uses DirectML on the -windows build, or CUDA on the -cuda build.
-# GPU builds default to "gpu" so startup fails loudly if no GPU is detected.
-# CPU build defaults to "auto": uses CoreML on macOS, otherwise CPU.
-inference.device=gpu
+# 0 selects up to 8 CPU threads automatically. Batch size ranges from 1 to 4.
+inference.threads=0
+inference.batch_size=4
 
-# Offload inactive models from VRAM between pipeline stages.
-# Keeps peak VRAM to ~1.5-2 GB. Set to false if you have ~2.5+ GB free for slightly
-# faster generation.
-inference.offload_models=true
+# Release idle model sessions after 45 seconds. Set to 0 to keep them loaded.
+inference.idle_seconds=45
 
-# Validate SHA-256 for pre-existing files in .minecraft/terrain-diffusion-models.
-# Set to false if you want to provide custom models/config files without hash checks.
-validate_model=true
+# Memory and per-world disk cache budgets in MiB
+cache.tensor_mib=48
+cache.terrain_mib=24
+cache.disk_mib=512
+cache.prefetch=true
 
-# Port for the local terrain explorer web UI (/td-explore).
+# Local explorer and land spawn search
 explorer.port=19801
-
-# Spawn search: coarse-pixel region sizes for finding a land spawn near (0, 0).
-# Starts at initial_size x initial_size and expands by 8 each step up to max_size x max_size.
-# Each coarse pixel covers a large area (hundreds of blocks), so 16–128 is typically sufficient.
 spawn_search.initial_size=16
 spawn_search.max_size=128
 ```
 
-### Per-world settings
+### Model storage and offline use
 
-For Terrain Diffusion worlds, click **Customize** in world creation and set:
+Both Minecraft versions, both loaders and development instances share `~/.terrain-diffusion/models/sha256/` under the same OS account. The mod checks file sizes and SHA-256 hashes, reuses valid files from older installations and resumes interrupted downloads.
 
-- `World Scale` (integer `1..6`)
+To supply your own local copy, set `TERRAIN_DIFFUSION_MODEL_DIR` to a directory containing all five files listed in the [model manifest](common/src/main/resources/model-assets-manifest.json). The JVM argument `-DterrainDiffusion.modelDir=/absolute/path/to/models` takes precedence. Add `-DterrainDiffusion.offline=true` to prevent model downloads.
 
-This value is saved with the world save and affects:
+## Common issues
 
-- how many real-world meters each block represents (`scale=1` => `30m/block`, `scale=2` => `15m/block`, etc.)
-- world max height for newly created worlds (assumes tallest point is 10000 real-world meters)
-- 2 is recommended for a good balance of scale and playability. Use 1 for smaller, more compressed worlds.
-- Lower values put more stress on the GPU (Terrain Diffusion runs more often), while higher values put more stress on the CPU (larger world height). Most modern GPUs will be bottlenecked by the CPU around scale 2 or 3.
+**Terrain generation runs on the CPU.** Check the device messages in `logs/latest.log`. Keep `inference.device=auto`, update your graphics driver and check `inference.gpu_index` if you have multiple GPUs. The first adapter is index `0`.
 
-## Common Issues
+**The game runs out of memory.** For GPU memory pressure, try `inference.batch_size=2` or `1`. For `Java heap space` errors, check the Java heap allocated by your launcher or server. Large world scales and long view distances increase memory use.
 
-**A dynamic link library (DLL) initialization routine failed**
+**Model verification fails.** Check free disk space, write permissions and the first error in the log. If you configured an offline directory, check that it contains all five files directly and that they match the pinned revision.
 
-This can happen for some older Java versions. Please update to the most recent version of Java 21 or higher. The [latest Microsoft OpenJDK 21](https://learn.microsoft.com/en-us/java/openjdk/download) version is known to work.
-
-**LoadLibrary failed with error 126** *(CUDA build only)*
-
-This is typically due to an improper CUDA or cuDNN installation. See [CUDA_INSTALL.md](CUDA_INSTALL.md) for troubleshooting steps.
-
-**java.lang.IllegalStateException: Failed to load terrain-diffusion models**
-
-This typically indicates an "out of memory" error (the logs should show this as well).
-Terrain Diffusion's models take up about 2.5GB of RAM, so make sure to allocate enough RAM to account for this.
-
-**If your issue is still not resolved, please [raise it here](https://github.com/xandergos/terrain-diffusion-mc/issues/new).**
+If the problem persists, [open an issue](https://github.com/xandergos/terrain-diffusion-mc/issues/new) with your Minecraft version, loader, mod version, OS, GPU, relevant log excerpt and steps to reproduce. For terrain issues, include the seed, scale and coordinates.
 
 ## Building from Source
 
-An internet connection is required during the build to fetch the pinned model manifest metadata from Hugging Face.
+Use **JDK 21 for Minecraft 1.21.1** and **JDK 25 for Minecraft 26.1.2**. Each version has its own Gradle wrapper. The first build needs internet access to fetch dependencies. The [shared build script](gradle/terrain.gradle) verifies and packages ONNX Runtime and the native WebGPU provider. You can build all four JARs without downloading the model weights.
 
-The `-windows` build requires `libs/onnxruntime-dml.jar`, which is provided as part of the repo. See [Building onnxruntime with DirectML](#building-onnxruntime-with-directml) to build from source. 
+### Build all four JARs
 
-Build for Windows (DirectML):
-```
-./gradlew build -PuseDml=true
-```
+Start at the repository root. Replace the example paths with your JDK installation directories.
 
-Build for CUDA:
-```
-./gradlew build -PuseCuda=true
-```
+**Linux or macOS with Bash**
 
-Build for CPU (also handles macOS/CoreML automatically):
-```
-./gradlew build -PuseCpu=true
+```bash
+export JAVA21_HOME="/path/to/jdk-21"
+export JAVA25_HOME="/path/to/jdk-25"
+chmod +x build-all.sh versions/1.21.1/gradlew versions/26.1.2/gradlew
+./build-all.sh
 ```
 
-Build all:
-```
-./gradlew buildAll
-```
+On macOS you can use `/usr/libexec/java_home -v 21` and `/usr/libexec/java_home -v 25` to find the JDK paths.
 
-### Building onnxruntime with DirectML
+**Windows with PowerShell**
 
-**Requirements**
-
-- [Windows 10 SDK (10.0.17134.0)](https://developer.microsoft.com/en-us/windows/downloads/sdk-archive/index-legacy) — for Windows 10 version 1803 or newer
-- Visual Studio 2017 toolchain — install *Desktop development with C++* from the VS Installer
-- Visual Studio 2022 toolchain — same as above
-- Python 3.10+: [https://python.org/](https://python.org/)
-- CMake 3.28 or higher
-
-Keep both VS toolchains up to date. Full details at the [ONNX Runtime build docs](https://onnxruntime.ai/docs/build/inferencing.html) and the [DirectML EP requirements](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html#build).
-
-**Steps**
-
-Run all commands from the **Developer Command Prompt for VS 2022**.
-
-```
-git clone --recursive https://github.com/Microsoft/onnxruntime.git
-cd onnxruntime
-.\build.bat --config RelWithDebInfo --build_shared_lib --parallel --compile_no_warning_as_error --skip_submodule_sync --use_dml --build_java --build
+```powershell
+$env:JAVA21_HOME = 'C:\Program Files\Java\jdk-21'
+$env:JAVA25_HOME = 'C:\Program Files\Java\jdk-25'
+.\build-all.cmd
 ```
 
-The built jar appears in `java/build/`. Rename it to `onnxruntime-dml.jar` and place it in `libs/` in this repository.
+### Build one Minecraft version
 
-## Note For Mod Developers
+Only the matching JDK is required. From the repository root, choose one of the following commands after setting the corresponding JDK variable above.
 
-While modifying the AI terrain itself is quite complex, the integration with Minecraft biomes is extremely simple. The model outputs elevation + 4 climate variables, and this is converted to Minecraft biomes with hand-written rules. This is the most immediate way to improve the quality of the terrain and is relatively easy, but takes time to get realistic. The entire biome classifier is [only 250 lines](https://github.com/xandergos/terrain-diffusion-mc/blob/master/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/BiomeClassifier.java).
+**Linux or macOS with Bash**
 
-The terrain diversity far outpaces the biome diversity and there's a real opportunity to close that gap. I'm hoping someone goes crazy with it.
+```bash
+# Minecraft 1.21.1
+JAVA_HOME="$JAVA21_HOME" ./versions/1.21.1/gradlew -p versions/1.21.1 :fabric:remapJar :neoforge:jar
+
+# Minecraft 26.1.2
+JAVA_HOME="$JAVA25_HOME" ./versions/26.1.2/gradlew -p versions/26.1.2 :fabric:jar :neoforge:jar
+```
+
+**Windows with PowerShell**
+
+```powershell
+# Minecraft 1.21.1
+$env:JAVA_HOME = $env:JAVA21_HOME
+.\versions\1.21.1\gradlew.bat -p .\versions\1.21.1 :fabric:remapJar :neoforge:jar
+
+# Minecraft 26.1.2
+$env:JAVA_HOME = $env:JAVA25_HOME
+.\versions\26.1.2\gradlew.bat -p .\versions\26.1.2 :fabric:jar :neoforge:jar
+```
+
+For a single loader, keep only its Gradle task. Fabric uses `:fabric:remapJar` on 1.21.1 and `:fabric:jar` on 26.1.2. NeoForge uses `:neoforge:jar` on both versions. Find the installable JARs in the following directories.
+
+| Minecraft | Fabric | NeoForge |
+| --- | --- | --- |
+| 1.21.1 | `versions/1.21.1/fabric/build/libs/` | `versions/1.21.1/neoforge/build/libs/` |
+| 26.1.2 | `versions/26.1.2/fabric/build/libs/` | `versions/26.1.2/neoforge/build/libs/` |
+
+## Notes for mod developers
+
+Start with [BiomeClassifier.java](common/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/BiomeClassifier.java) to change how elevation, climate and slope map to Minecraft biomes. You can tune those rules without retraining the terrain model. Compare the same seed and coordinates in the explorer and in a new world.
+
+The [common module](common/src/main) contains world generation, inference and the explorer. The [loader modules](loaders/) provide the entry points. The [version directories](versions/) contain the Minecraft API adapters and Gradle projects.
+
+ · [Mod license](LICENSE) ·

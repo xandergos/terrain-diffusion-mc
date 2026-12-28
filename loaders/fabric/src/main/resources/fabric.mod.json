@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "terrain-diffusion-mc",
+  "version": "${version}",
+  "name": "${mod_name}",
+  "description": "${description}",
+  "authors": ["${mod_author}"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {"main": ["com.github.xandergos.terraindiffusionmc.FabricTerrain"]},
+  "mixins": ["terrain-diffusion-mc.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}",
+    "fabric-api": ">=${fabric_version}"
+  }
+}

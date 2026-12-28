@@ -1,0 +1,19 @@
+{
+  "generator.terrain-diffusion-mc.terrain_diffusion": "Terrain Diffusion",
+  "biome.terrain-diffusion-mc.forest_sparse": "Sparse forest",
+  "biome.terrain-diffusion-mc.taiga_sparse": "Sparse taiga",
+  "biome.terrain-diffusion-mc.snowy_taiga_sparse": "Sparse snowy taiga",
+  "biome.terrain-diffusion-mc.dry_grassland": "Dry grassland",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_1": "Terrain Diffusion ×1",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_2": "Terrain Diffusion ×2",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_3": "Terrain Diffusion ×3",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_4": "Terrain Diffusion ×4",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_5": "Terrain Diffusion ×5",
+  "generator.terrain-diffusion-mc.terrain_diffusion_scale_6": "Terrain Diffusion ×6",
+  "td.world.scale": "World scale (1 to 6)",
+  "td.world.title": "Terrain Diffusion settings",
+  "td.world.depth": "World floor at Y = %s",
+  "td.world.invalid": "Enter an integer from 1 to 6",
+  "td.world.caves.on": "Caves enabled",
+  "td.world.caves.off": "Caves disabled"
+}
