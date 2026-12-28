@@ -168,6 +168,11 @@ final class TerrainTilePreparer {
 
         short[] elevBiomePadded = null;
         float[] elevOut;
+
+        // blockBiomePad is the padding at the block-level required to detect e.g.
+        // coasts and riverbanks around a block coordinate.
+        // In actual usage it is clamped at min. LocalTerrainProvider.BIOME_ELEV_PAD =
+        // 12 + 16 = 28.
         if (blockBiomePad > 0) {
             int paddedH = height + 2 * blockBiomePad;
             int paddedW = width + 2 * blockBiomePad;
