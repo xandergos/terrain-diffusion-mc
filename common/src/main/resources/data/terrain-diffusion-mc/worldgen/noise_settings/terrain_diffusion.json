@@ -132,8 +132,17 @@
                       "biome_is": ["minecraft:mushroom_fields"]
                     },
                     "then_run": {
-                      "type": "minecraft:block",
-                      "result_state": { "Name": "minecraft:mycelium" }
+                      "type": "minecraft:condition",
+                      "if_true": {
+                        "type": "minecraft:water",
+                        "offset": 0,
+                        "surface_depth_multiplier": 0,
+                        "add_stone_depth": false
+                      },
+                      "then_run": {
+                        "type": "minecraft:block",
+                        "result_state": { "Name": "minecraft:mycelium" }
+                      }
                     }
                   },
                   {

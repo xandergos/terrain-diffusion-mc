@@ -6,6 +6,7 @@ import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.pipeline.WorldPipelineModelConfig;
 import com.github.xandergos.terraindiffusionmc.world.TerrainDiffusionBiomeSource;
 import com.github.xandergos.terraindiffusionmc.world.TerrainDiffusionBiomeSource.BiomeClimateSample;
+import com.github.xandergos.terraindiffusionmc.world.TerrainDiffusionBiomeSource.NeighborhoodContext;
 import com.github.xandergos.terraindiffusionmc.world.WorldScaleManager;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
@@ -1045,7 +1046,7 @@ public final class ExplorerServer {
         int half = detailSize / 2;
         int i0 = centerI - half;
         int j0 = centerJ - half;
-        boolean fetchClimate = needClimate || BIOME_SOURCE != null;
+        boolean fetchClimate = needClimate;
         LocalTerrainProvider.PreparedDetailData prepared = LocalTerrainProvider.getPreparedDetailData(
                 i0, j0, detailSize, detailSize, fetchClimate, scale);
         float[] elevFlat = prepared.rawElev;
@@ -1083,12 +1084,18 @@ public final class ExplorerServer {
                     float slope = prepared.mcSlope[idx];
                     float tempC = prepared.mcTempC[idx];
                     float precip = prepared.mcPrecip[idx];
+                    boolean nearOcean = prepared.mcNearOcean != null && prepared.mcNearOcean[idx];
+                    boolean riverEnclosed = prepared.mcRiverEnclosed != null && prepared.mcRiverEnclosed[idx];
+                    boolean macroOceanIsolated = prepared.mcMacroOceanIsolated == null
+                            || prepared.mcMacroOceanIsolated[idx];
+                    NeighborhoodContext context = new NeighborhoodContext(
+                            nearOcean, riverEnclosed, macroOceanIsolated, elevMeters >= 0);
 
                     BiomeClimateSample sample = yOverride != null
                             ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevMeters, baseBiomeId, slope, tempC,
-                                    precip, true)
+                                    precip, true, context)
                             : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevMeters, baseBiomeId, slope, tempC,
-                                    precip, true);
+                                    precip, true, context);
 
                     String id = sample.biomeId().toString();
                     Integer bi = paletteMap.get(id);
@@ -1176,12 +1183,15 @@ public final class ExplorerServer {
                 elevMetersF[px] = elevReal;
                 tdTemp[px] = tempC;
                 tdPrecip[px] = precip;
+                boolean macroOceanIsolated = Boolean.TRUE.equals(
+                        TerrainDiffusionBiomeSource.evaluateMacroOceanIsolation(blockX, blockZ));
+                NeighborhoodContext context = NeighborhoodContext.coarseOnly(macroOceanIsolated);
 
                 BiomeClimateSample sample = yOverride != null
                         ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevShort, (short) 1, 0f, tempC, precip,
-                                true)
+                                true, context)
                         : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevShort, (short) 1, 0f, tempC, precip,
-                                true);
+                                true, context);
 
                 String id = sample.biomeId().toString();
                 Integer bi = paletteMap.get(id);

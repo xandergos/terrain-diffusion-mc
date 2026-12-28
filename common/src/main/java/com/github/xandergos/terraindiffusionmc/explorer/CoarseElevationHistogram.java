@@ -29,10 +29,54 @@ import java.util.Map;
  * as CSV, JSON, SVG, or PNG. Shared by {@link CoarseHistogramCli} and {@link ExplorerServer}.
  */
 public final class CoarseElevationHistogram {
+
+    // =========================================================================
+    // Constants
+    // =========================================================================
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private static final int EXPECTED_CHANNELS = 7;
+    private static final int WEIGHT_CHANNEL_INDEX = 6;
+    private static final float MIN_VALID_WEIGHT = 1e-8f;
+    private static final int[] PERCENTILE_KEYS = { 1, 5, 10, 25, 50, 75, 90, 95, 99 };
+
+    private static final double DEFAULT_EMPTY_MIN = -1000.0;
+    private static final double DEFAULT_EMPTY_MAX = 1000.0;
+    private static final double MIN_SPAN_X = 1e-9;
+    private static final double Y_HEADROOM_FACTOR = 1.12;
+    private static final int Y_TICK_COUNT = 5;
+    private static final int X_TICK_COUNT = 8;
+    private static final double MIN_BAR_WIDTH = 0.8;
+    private static final double BAR_GAP_WIDTH = 0.8;
+    private static final double BAR_GAP_THRESHOLD = 4.0;
+
+    private static final double ROUND_3_FACTOR = 1_000.0;
+    private static final double ROUND_6_FACTOR = 1_000_000.0;
+    private static final double ROUND_8_FACTOR = 100_000_000.0;
+
+    private static final int COLOR_OCEAN = 0x3b82f6;
+    private static final int COLOR_LAND = 0x1f9d6b;
+    private static final int COLOR_TEXT_PRIMARY = 0x0f172a;
+    private static final int COLOR_TEXT_LABEL = 0x1e293b;
+    private static final int COLOR_AXIS = 0x334155;
+    private static final int COLOR_TEXT_SECONDARY = 0x475569;
+    private static final int COLOR_MARKER_MUTED = 0x64748b;
+    private static final int COLOR_GRID = 0xe2e8f0;
+    private static final int COLOR_MARKER_MEDIAN = 0xea580c;
+    private static final int BAR_ALPHA_PNG = 224;
+
+    private static final ChartLayout SVG_LAYOUT = new ChartLayout(
+            68, 28, 82, 56, 170, 10, 14, 10, 19, 14, "  ·  ", "Land (≥ 0)");
+    private static final ChartLayout PNG_LAYOUT = new ChartLayout(
+            72, 28, 82, 58, 172, 8, 16, 11, 20, 15, "  |  ", "Land (>= 0)");
 
     private CoarseElevationHistogram() {
     }
+
+    // =========================================================================
+    // Public API types
+    // =========================================================================
 
     public record Options(
             int channel,
@@ -55,6 +99,11 @@ public final class CoarseElevationHistogram {
         }
     }
 
+    /**
+     * Histogram bin retaining full-precision {@code left}/{@code right}/{@code center} bounds
+     * (so zero-aligned edges remain exact even when {@link Result#binMin}/{@link Result#binMax}
+     * are rounded to 3 decimal places).
+     */
     public record Bin(
             double left,
             double right,
@@ -94,32 +143,100 @@ public final class CoarseElevationHistogram {
             List<Bin> bins) {
     }
 
+    // =========================================================================
+    // Histogram computation
+    // =========================================================================
+
+    private record ExtractedSamples(double[] sortedValues, int landCount, int oceanCount, int nanCount) {
+    }
+
+    private record SummaryStats(
+            double min,
+            double max,
+            double mean,
+            double std,
+            double median,
+            Map<String, Double> percentiles) {
+    }
+
+    private record BinGrid(double min, double max, double width, int zeroBinIndex) {
+        private static final int UNALIGNED = -1;
+
+        boolean isZeroAligned() {
+            return zeroBinIndex >= 0;
+        }
+
+        int binIndexFor(double value, int binCount) {
+            int raw = isZeroAligned()
+                    ? zeroBinIndex + (int) Math.floor(value / width)
+                    : (int) Math.floor((value - min) / width);
+            return Math.max(0, Math.min(binCount - 1, raw));
+        }
+    }
+
+    /**
+     * Computes elevation distribution statistics and histogram bins from a coarse tensor slice
+     * with shape {@code [7, ci1 - ci0, cj1 - cj0]}.
+     *
+     * <p>When automatic bounds span zero ({@code min < 0 < max}) and {@code bins >= 2}, bin edges
+     * are aligned to {@code 0.0} and rounded outward via {@link Math#nextUp(double)} so no bar
+     * merges ocean ({@code < 0}) and land ({@code >= 0}) pixels.
+     */
     public static Result compute(
             FloatTensor coarseSlice,
             String seed,
             int ci0, int ci1, int cj0, int cj1,
             Options opts) {
-        int H = ci1 - ci0;
-        int W = cj1 - cj0;
-        int plane = H * W;
-        if (coarseSlice == null || coarseSlice.data.length < 7 * plane) {
-            throw new IllegalArgumentException("Invalid coarse tensor slice for shape [7, " + H + ", " + W + "]");
+        int height = ci1 - ci0;
+        int width = cj1 - cj0;
+        int plane = height * width;
+        if (coarseSlice == null || coarseSlice.data.length < EXPECTED_CHANNELS * plane) {
+            throw new IllegalArgumentException(
+                    "Invalid coarse tensor slice for shape [7, " + height + ", " + width + "]");
         }
 
+        ExtractedSamples samples = extractSamples(coarseSlice, plane, opts);
+        SummaryStats stats = computeStatistics(samples.sortedValues());
+        BinGrid grid = buildBinGrid(stats.min(), stats.max(), opts, samples.sortedValues().length > 0);
+        List<Bin> bins = buildBins(samples.sortedValues(), grid, opts.bins());
+
+        int validTotal = samples.landCount() + samples.oceanCount();
+        double landFrac = validTotal > 0 ? (double) samples.landCount() / validTotal : 0.0;
+        double oceanFrac = validTotal > 0 ? (double) samples.oceanCount() / validTotal : 0.0;
+        String filter = opts.landOnly() ? "land" : (opts.oceanOnly() ? "ocean" : "all");
+        String channelName = opts.channel() == 0 ? "Elev" : "p5";
+        String unit = opts.signedSqrt() ? "sqrt(m)" : "m";
+
+        return new Result(
+                seed, ci0, ci1, cj0, cj1,
+                opts.channel(), channelName, unit, opts.signedSqrt(), filter,
+                plane, samples.sortedValues().length, samples.nanCount(),
+                samples.landCount(), samples.oceanCount(),
+                roundTo(landFrac, ROUND_6_FACTOR), roundTo(oceanFrac, ROUND_6_FACTOR),
+                roundTo(stats.min(), ROUND_3_FACTOR), roundTo(stats.max(), ROUND_3_FACTOR),
+                roundTo(stats.mean(), ROUND_3_FACTOR), roundTo(stats.std(), ROUND_3_FACTOR),
+                roundTo(stats.median(), ROUND_3_FACTOR), stats.percentiles(),
+                grid.min(), grid.max(),
+                grid.width(), bins);
+    }
+
+    private static ExtractedSamples extractSamples(FloatTensor coarseSlice, int plane, Options opts) {
         int landCount = 0;
         int oceanCount = 0;
         int nanCount = 0;
         double[] buffer = new double[plane];
-        int n = 0;
+        int count = 0;
 
         for (int i = 0; i < plane; i++) {
-            float w = coarseSlice.data[6 * plane + i];
-            float rawSqrt = (w > 1e-8f) ? coarseSlice.data[opts.channel * plane + i] / w : Float.NaN;
+            float weight = coarseSlice.data[WEIGHT_CHANNEL_INDEX * plane + i];
+            float rawSqrt = (weight > MIN_VALID_WEIGHT)
+                    ? coarseSlice.data[opts.channel() * plane + i] / weight
+                    : Float.NaN;
             if (!Float.isFinite(rawSqrt)) {
                 nanCount++;
                 continue;
             }
-            double val = opts.signedSqrt
+            double val = opts.signedSqrt()
                     ? rawSqrt
                     : Math.signum(rawSqrt) * (double) rawSqrt * (double) rawSqrt;
             if (!Double.isFinite(val)) {
@@ -131,94 +248,124 @@ public final class CoarseElevationHistogram {
             } else {
                 oceanCount++;
             }
-            if (opts.landOnly && val < 0.0) {
+            if ((opts.landOnly() && val < 0.0) || (opts.oceanOnly() && val >= 0.0)) {
                 continue;
             }
-            if (opts.oceanOnly && val >= 0.0) {
-                continue;
-            }
-            buffer[n++] = val;
+            buffer[count++] = val;
         }
 
-        double[] values = Arrays.copyOf(buffer, n);
-        Arrays.sort(values);
+        double[] sorted = Arrays.copyOf(buffer, count);
+        Arrays.sort(sorted);
+        return new ExtractedSamples(sorted, landCount, oceanCount, nanCount);
+    }
 
-        int validTotal = landCount + oceanCount;
-        double landFrac = validTotal > 0 ? (double) landCount / validTotal : 0.0;
-        double oceanFrac = validTotal > 0 ? (double) oceanCount / validTotal : 0.0;
-
-        double min = 0.0, max = 0.0, mean = 0.0, std = 0.0, median = 0.0;
-        Map<String, Double> pcts = new LinkedHashMap<>();
-        int[] pctKeys = {1, 5, 10, 25, 50, 75, 90, 95, 99};
-
-        if (n > 0) {
-            min = values[0];
-            max = values[n - 1];
-            double sum = 0.0;
-            for (double v : values) {
-                sum += v;
+    private static SummaryStats computeStatistics(double[] sorted) {
+        Map<String, Double> percentiles = new LinkedHashMap<>();
+        if (sorted.length == 0) {
+            for (int p : PERCENTILE_KEYS) {
+                percentiles.put("p" + p, 0.0);
             }
-            mean = sum / n;
-            double var = 0.0;
-            for (double v : values) {
-                double d = v - mean;
-                var += d * d;
-            }
-            std = Math.sqrt(var / n);
-            median = percentileSorted(values, 50.0);
-            for (int p : pctKeys) {
-                pcts.put("p" + p, round3(percentileSorted(values, p)));
-            }
-        } else {
-            for (int p : pctKeys) {
-                pcts.put("p" + p, 0.0);
-            }
+            return new SummaryStats(0.0, 0.0, 0.0, 0.0, 0.0, percentiles);
         }
 
-        double binMin = opts.minOverride != null ? opts.minOverride : (n > 0 ? min : -1000.0);
-        double binMax = opts.maxOverride != null ? opts.maxOverride : (n > 0 ? max : 1000.0);
+        int n = sorted.length;
+        double sum = 0.0;
+        for (double v : sorted) {
+            sum += v;
+        }
+        double mean = sum / n;
+        double variance = 0.0;
+        for (double v : sorted) {
+            double d = v - mean;
+            variance += d * d;
+        }
+        double std = Math.sqrt(variance / n);
+        double median = percentileSorted(sorted, 50.0);
+        for (int p : PERCENTILE_KEYS) {
+            percentiles.put("p" + p, roundTo(percentileSorted(sorted, p), ROUND_3_FACTOR));
+        }
+        return new SummaryStats(sorted[0], sorted[n - 1], mean, std, median, percentiles);
+    }
+
+    private static BinGrid buildBinGrid(double dataMin, double dataMax, Options opts, boolean hasSamples) {
+        double binMin = opts.minOverride() != null
+                ? opts.minOverride()
+                : (hasSamples ? dataMin : DEFAULT_EMPTY_MIN);
+        double binMax = opts.maxOverride() != null
+                ? opts.maxOverride()
+                : (hasSamples ? dataMax : DEFAULT_EMPTY_MAX);
         if (binMax <= binMin) {
             binMax = binMin + 1.0;
         }
-        double binWidth = (binMax - binMin) / opts.bins;
-        int[] counts = new int[opts.bins];
-        for (double v : values) {
-            if (v < binMin || v > binMax) {
+
+        boolean canAlignZero = opts.minOverride() == null
+                && opts.maxOverride() == null
+                && binMin < 0.0
+                && binMax > 0.0
+                && opts.bins() >= 2;
+        if (canAlignZero) {
+            double approxWidth = (binMax - binMin) / opts.bins();
+            int negBins = Math.max(1, Math.min(opts.bins() - 1, (int) Math.round(-binMin / approxWidth)));
+            int posBins = opts.bins() - negBins;
+            double width = Math.nextUp(Math.max(-binMin / negBins, binMax / posBins));
+            return new BinGrid(-negBins * width, posBins * width, width, negBins);
+        }
+        return new BinGrid(binMin, binMax, (binMax - binMin) / opts.bins(), BinGrid.UNALIGNED);
+    }
+
+    private static List<Bin> buildBins(double[] sortedValues, BinGrid grid, int binCount) {
+        int[] counts = new int[binCount];
+        for (double v : sortedValues) {
+            if (v < grid.min() || v > grid.max()) {
                 continue;
             }
-            int idx = (int) Math.floor((v - binMin) / binWidth);
-            if (idx >= opts.bins) {
-                idx = opts.bins - 1;
-            }
-            if (idx < 0) {
-                idx = 0;
-            }
-            counts[idx]++;
+            counts[grid.binIndexFor(v, binCount)]++;
         }
 
-        List<Bin> bins = new ArrayList<>(opts.bins);
+        int n = sortedValues.length;
         double denom = Math.max(1, n);
-        for (int b = 0; b < opts.bins; b++) {
-            double left = binMin + b * binWidth;
-            double right = left + binWidth;
+        List<Bin> bins = new ArrayList<>(binCount);
+        for (int b = 0; b < binCount; b++) {
+            double left = grid.min() + b * grid.width();
+            double right = left + grid.width();
             double center = 0.5 * (left + right);
             int c = counts[b];
             double frac = c / denom;
-            double density = (binWidth > 0.0 && n > 0) ? (c / (n * binWidth)) : 0.0;
-            bins.add(new Bin(round3(left), round3(right), round3(center), c, round6(frac), round8(density)));
+            double density = (grid.width() > 0.0 && n > 0) ? (c / (n * grid.width())) : 0.0;
+            bins.add(new Bin(
+                    left, right, center, c,
+                    roundTo(frac, ROUND_6_FACTOR),
+                    roundTo(density, ROUND_8_FACTOR)));
         }
+        return bins;
+    }
 
-        String filter = opts.landOnly ? "land" : (opts.oceanOnly ? "ocean" : "all");
-        String channelName = opts.channel == 0 ? "Elev" : "p5";
-        String unit = opts.signedSqrt ? "sqrt(m)" : "m";
+    // =========================================================================
+    // Serialization & chart rendering
+    // =========================================================================
 
-        return new Result(
-                seed, ci0, ci1, cj0, cj1,
-                opts.channel, channelName, unit, opts.signedSqrt, filter,
-                plane, n, nanCount, landCount, oceanCount,
-                round6(landFrac), round6(oceanFrac),
-                round3(min), round3(max), round3(mean), round3(std), round3(median),
-                pcts, round3(binMin), round3(binMax), round3(binWidth), bins);
+    private record ChartLayout(
+            int padL,
+            int padR,
+            int padT,
+            int padB,
+            int legendOffsetX,
+            int legendOffsetY,
+            int markerLineTopOffset,
+            int markerLabelOffset,
+            int xTickLabelOffset,
+            int xAxisLabelBottomMargin,
+            String subtitleSeparator,
+            String landLegendLabel) {
+    }
+
+    private record PlotMetrics(int plotW, int plotH, double yMax, double spanX) {
+        double xFor(double value, Result result, ChartLayout layout) {
+            return layout.padL() + ((value - result.binMin()) / spanX) * plotW;
+        }
+    }
+
+    private record BarBounds(double x, double y, double width, double height, boolean isOcean) {
     }
 
     public static String toJson(Result result) {
@@ -228,27 +375,16 @@ public final class CoarseElevationHistogram {
     public static String toCsv(Result result) {
         StringBuilder sb = new StringBuilder();
         sb.append("bin_left,bin_right,bin_center,count,fraction,density\n");
-        for (Bin b : result.bins) {
+        for (Bin b : result.bins()) {
             sb.append(String.format(Locale.ROOT, "%.3f,%.3f,%.3f,%d,%.6f,%.8f%n",
-                    b.left, b.right, b.center, b.count, b.fraction, b.density));
+                    b.left(), b.right(), b.center(), b.count(), b.fraction(), b.density()));
         }
         return sb.toString();
     }
 
     public static String toSvg(Result result, int width, int height) {
-        int padL = 68, padR = 28, padT = 82, padB = 56;
-        int plotW = width - padL - padR;
-        int plotH = height - padT - padB;
-
-        int maxCount = 1;
-        for (Bin b : result.bins) {
-            if (b.count > maxCount) {
-                maxCount = b.count;
-            }
-        }
-        double yMax = niceCeil(maxCount * 1.12);
-        double spanX = Math.max(1e-9, result.binMax - result.binMin);
-
+        ChartLayout layout = SVG_LAYOUT;
+        PlotMetrics metrics = computePlotMetrics(result, width, height, layout);
         StringBuilder sb = new StringBuilder();
         sb.append(String.format(Locale.ROOT,
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\" font-family=\"system-ui, -apple-system, 'Segoe UI', sans-serif\">%n",
@@ -256,134 +392,113 @@ public final class CoarseElevationHistogram {
         sb.append(String.format(Locale.ROOT, "<rect width=\"%d\" height=\"%d\" fill=\"#ffffff\"/>%n", width, height));
 
         // Title & summary subtitle
-        String title = String.format(Locale.ROOT, "Coarse %s Distribution (%s) — seed %s",
-                result.channelName, result.unit, result.seed);
-        String subtitle = String.format(Locale.ROOT,
-                "ci=[%d, %d) cj=[%d, %d)  ·  n=%d (%s)  ·  land %.1f%% / ocean %.1f%%  ·  mean %.1f ± %.1f  ·  median %.1f  ·  [%.0f, %.0f]",
-                result.ci0, result.ci1, result.cj0, result.cj1,
-                result.sampleCount, result.filter,
-                result.landFraction * 100.0, result.oceanFraction * 100.0,
-                result.mean, result.std, result.median,
-                result.min, result.max);
         sb.append(String.format(Locale.ROOT,
-                "<text x=\"%d\" y=\"28\" font-size=\"16\" font-weight=\"700\" fill=\"#0f172a\">%s</text>%n",
-                padL, esc(title)));
+                "<text x=\"%d\" y=\"28\" font-size=\"16\" font-weight=\"700\" fill=\"%s\">%s</text>%n",
+                layout.padL(), hexColor(COLOR_TEXT_PRIMARY), esc(formatTitle(result))));
         sb.append(String.format(Locale.ROOT,
-                "<text x=\"%d\" y=\"48\" font-size=\"11\" fill=\"#475569\">%s</text>%n",
-                padL, esc(subtitle)));
+                "<text x=\"%d\" y=\"48\" font-size=\"11\" fill=\"%s\">%s</text>%n",
+                layout.padL(), hexColor(COLOR_TEXT_SECONDARY),
+                esc(formatSubtitle(result, layout.subtitleSeparator()))));
 
         // Horizontal gridlines & Y ticks
-        int yTicks = 5;
-        for (int t = 0; t <= yTicks; t++) {
-            double val = yMax * t / yTicks;
-            double y = padT + plotH - (val / yMax) * plotH;
+        for (int t = 0; t <= Y_TICK_COUNT; t++) {
+            double val = metrics.yMax() * t / Y_TICK_COUNT;
+            double y = layout.padT() + metrics.plotH() - (val / metrics.yMax()) * metrics.plotH();
             sb.append(String.format(Locale.ROOT,
-                    "<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" stroke=\"#e2e8f0\" stroke-width=\"1\"/>%n",
-                    padL, y, padL + plotW, y));
+                    "<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" stroke=\"%s\" stroke-width=\"1\"/>%n",
+                    layout.padL(), y, layout.padL() + metrics.plotW(), y, hexColor(COLOR_GRID)));
             sb.append(String.format(Locale.ROOT,
-                    "<text x=\"%d\" y=\"%.1f\" text-anchor=\"end\" font-size=\"11\" fill=\"#64748b\">%.0f</text>%n",
-                    padL - 8, y + 4, val));
+                    "<text x=\"%d\" y=\"%.1f\" text-anchor=\"end\" font-size=\"11\" fill=\"%s\">%.0f</text>%n",
+                    layout.padL() - 8, y + 4, hexColor(COLOR_MARKER_MUTED), val));
         }
 
         // Histogram bars
-        for (Bin b : result.bins) {
-            if (b.count <= 0) {
+        for (Bin b : result.bins()) {
+            if (b.count() <= 0) {
                 continue;
             }
-            double x0 = padL + ((b.left - result.binMin) / spanX) * plotW;
-            double x1 = padL + ((b.right - result.binMin) / spanX) * plotW;
-            double bh = (b.count / yMax) * plotH;
-            double y = padT + plotH - bh;
-            double bw = Math.max(0.8, x1 - x0 - (plotW / result.bins.size() > 4 ? 0.8 : 0.0));
-            String fill = b.center < 0.0 ? "#3b82f6" : "#1f9d6b";
+            BarBounds bar = computeBarBounds(b, result, layout, metrics);
+            String fill = hexColor(bar.isOcean() ? COLOR_OCEAN : COLOR_LAND);
             sb.append(String.format(Locale.ROOT,
                     "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" fill=\"%s\" fill-opacity=\"0.88\"/>%n",
-                    x0, y, bw, bh, fill));
+                    bar.x(), bar.y(), bar.width(), bar.height(), fill));
         }
 
         // Sea-level line (0)
-        if (result.binMin <= 0.0 && result.binMax >= 0.0) {
-            double x0 = padL + ((0.0 - result.binMin) / spanX) * plotW;
+        if (spansZero(result)) {
+            double x0 = metrics.xFor(0.0, result, layout);
             sb.append(String.format(Locale.ROOT,
-                    "<line x1=\"%.2f\" y1=\"%d\" x2=\"%.2f\" y2=\"%d\" stroke=\"#0f172a\" stroke-width=\"1.4\" stroke-dasharray=\"4,3\"/>%n",
-                    x0, padT, x0, padT + plotH));
+                    "<line x1=\"%.2f\" y1=\"%d\" x2=\"%.2f\" y2=\"%d\" stroke=\"%s\" stroke-width=\"1.4\" stroke-dasharray=\"4,3\"/>%n",
+                    x0, layout.padT(), x0, layout.padT() + metrics.plotH(), hexColor(COLOR_TEXT_PRIMARY)));
             sb.append(String.format(Locale.ROOT,
-                    "<text x=\"%.2f\" y=\"%d\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"600\" fill=\"#0f172a\">0 (%s)</text>%n",
-                    x0, padT - 6, esc(result.unit)));
+                    "<text x=\"%.2f\" y=\"%d\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"600\" fill=\"%s\">0 (%s)</text>%n",
+                    x0, layout.padT() - 6, hexColor(COLOR_TEXT_PRIMARY), esc(result.unit())));
         }
 
         // Percentile markers: p5, median (p50), p95
-        appendMarkerSvg(sb, result.percentiles.getOrDefault("p5", 0.0), "p5", "#64748b", result.binMin, spanX, padL, padT, plotW, plotH, true);
-        appendMarkerSvg(sb, result.median, "p50", "#ea580c", result.binMin, spanX, padL, padT, plotW, plotH, false);
-        appendMarkerSvg(sb, result.percentiles.getOrDefault("p95", 0.0), "p95", "#64748b", result.binMin, spanX, padL, padT, plotW, plotH, true);
+        appendMarkerSvg(sb, result.percentiles().getOrDefault("p5", 0.0), "p5", COLOR_MARKER_MUTED,
+                result, layout, metrics, true);
+        appendMarkerSvg(sb, result.median(), "p50", COLOR_MARKER_MEDIAN,
+                result, layout, metrics, false);
+        appendMarkerSvg(sb, result.percentiles().getOrDefault("p95", 0.0), "p95", COLOR_MARKER_MUTED,
+                result, layout, metrics, true);
 
-        // Axes
+        // Axes & X ticks
         sb.append(String.format(Locale.ROOT,
-                "<line x1=\"%d\" y1=\"%d\" x2=\"%d\" y2=\"%d\" stroke=\"#334155\" stroke-width=\"1.2\"/>%n",
-                padL, padT + plotH, padL + plotW, padT + plotH));
+                "<line x1=\"%d\" y1=\"%d\" x2=\"%d\" y2=\"%d\" stroke=\"%s\" stroke-width=\"1.2\"/>%n",
+                layout.padL(), layout.padT() + metrics.plotH(),
+                layout.padL() + metrics.plotW(), layout.padT() + metrics.plotH(), hexColor(COLOR_AXIS)));
         sb.append(String.format(Locale.ROOT,
-                "<line x1=\"%d\" y1=\"%d\" x2=\"%d\" y2=\"%d\" stroke=\"#334155\" stroke-width=\"1.2\"/>%n",
-                padL, padT, padL, padT + plotH));
-
-        // X ticks
-        int xTicks = 8;
-        for (int t = 0; t <= xTicks; t++) {
-            double val = result.binMin + spanX * t / xTicks;
-            double x = padL + (val - result.binMin) / spanX * plotW;
+                "<line x1=\"%d\" y1=\"%d\" x2=\"%d\" y2=\"%d\" stroke=\"%s\" stroke-width=\"1.2\"/>%n",
+                layout.padL(), layout.padT(), layout.padL(), layout.padT() + metrics.plotH(), hexColor(COLOR_AXIS)));
+        String xFmt = result.signedSqrt() ? "%.1f" : "%.0f";
+        for (int t = 0; t <= X_TICK_COUNT; t++) {
+            double val = result.binMin() + metrics.spanX() * t / X_TICK_COUNT;
+            double x = metrics.xFor(val, result, layout);
             sb.append(String.format(Locale.ROOT,
-                    "<line x1=\"%.1f\" y1=\"%d\" x2=\"%.1f\" y2=\"%d\" stroke=\"#334155\" stroke-width=\"1\"/>%n",
-                    x, padT + plotH, x, padT + plotH + 5));
-            String fmt = result.signedSqrt ? "%.1f" : "%.0f";
+                    "<line x1=\"%.1f\" y1=\"%d\" x2=\"%.1f\" y2=\"%d\" stroke=\"%s\" stroke-width=\"1\"/>%n",
+                    x, layout.padT() + metrics.plotH(), x, layout.padT() + metrics.plotH() + 5, hexColor(COLOR_AXIS)));
             sb.append(String.format(Locale.ROOT,
-                    "<text x=\"%.1f\" y=\"%d\" text-anchor=\"middle\" font-size=\"11\" fill=\"#475569\">" + fmt + "</text>%n",
-                    x, padT + plotH + 19, val));
+                    "<text x=\"%.1f\" y=\"%d\" text-anchor=\"middle\" font-size=\"11\" fill=\"%s\">" + xFmt + "</text>%n",
+                    x, layout.padT() + metrics.plotH() + layout.xTickLabelOffset(),
+                    hexColor(COLOR_TEXT_SECONDARY), val));
         }
 
-        // Axis labels
+        // Axis labels & legend
         sb.append(String.format(Locale.ROOT,
-                "<text x=\"%.1f\" y=\"%d\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"#1e293b\">%s (%s)</text>%n",
-                padL + plotW / 2.0, height - 14, esc(result.channelName), esc(result.unit)));
+                "<text x=\"%.1f\" y=\"%d\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"%s\">%s (%s)</text>%n",
+                layout.padL() + metrics.plotW() / 2.0, height - layout.xAxisLabelBottomMargin(),
+                hexColor(COLOR_TEXT_LABEL), esc(result.channelName()), esc(result.unit())));
         sb.append(String.format(Locale.ROOT,
-                "<text x=\"18\" y=\"%.1f\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"#1e293b\" transform=\"rotate(-90 18 %.1f)\">Coarse Pixel Count</text>%n",
-                padT + plotH / 2.0, padT + plotH / 2.0));
+                "<text x=\"18\" y=\"%.1f\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"%s\" transform=\"rotate(-90 18 %.1f)\">Coarse Pixel Count</text>%n",
+                layout.padT() + metrics.plotH() / 2.0, hexColor(COLOR_TEXT_LABEL),
+                layout.padT() + metrics.plotH() / 2.0));
 
-        // Compact legend
-        int lx = width - padR - 170;
-        int ly = padT + 10;
+        int lx = width - layout.padR() - layout.legendOffsetX();
+        int ly = layout.padT() + layout.legendOffsetY();
         sb.append(String.format(Locale.ROOT,
-                "<rect x=\"%d\" y=\"%d\" width=\"10\" height=\"10\" fill=\"#3b82f6\"/>"
-                        + "<text x=\"%d\" y=\"%d\" font-size=\"10\" fill=\"#334155\">Ocean (&lt; 0)</text>",
-                lx, ly, lx + 15, ly + 9));
+                "<rect x=\"%d\" y=\"%d\" width=\"10\" height=\"10\" fill=\"%s\"/>"
+                        + "<text x=\"%d\" y=\"%d\" font-size=\"10\" fill=\"%s\">Ocean (&lt; 0)</text>",
+                lx, ly, hexColor(COLOR_OCEAN), lx + 15, ly + 9, hexColor(COLOR_AXIS)));
         sb.append(String.format(Locale.ROOT,
-                "<rect x=\"%d\" y=\"%d\" width=\"10\" height=\"10\" fill=\"#1f9d6b\"/>"
-                        + "<text x=\"%d\" y=\"%d\" font-size=\"10\" fill=\"#334155\">Land (≥ 0)</text>",
-                lx + 84, ly, lx + 99, ly + 9));
-
+                "<rect x=\"%d\" y=\"%d\" width=\"10\" height=\"10\" fill=\"%s\"/>"
+                        + "<text x=\"%d\" y=\"%d\" font-size=\"10\" fill=\"%s\">%s</text>",
+                lx + 84, ly, hexColor(COLOR_LAND), lx + 99, ly + 9, hexColor(COLOR_AXIS),
+                esc(layout.landLegendLabel())));
         sb.append("</svg>\n");
         return sb.toString();
     }
 
     public static byte[] toPng(Result result, int width, int height) throws IOException {
+        ChartLayout layout = PNG_LAYOUT;
+        PlotMetrics metrics = computePlotMetrics(result, width, height, layout);
+
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-
         g.setColor(Color.WHITE);
         g.fillRect(0, 0, width, height);
-
-        int padL = 72, padR = 28, padT = 82, padB = 58;
-        int plotW = width - padL - padR;
-        int plotH = height - padT - padB;
-
-        int maxCount = 1;
-        for (Bin b : result.bins) {
-            if (b.count > maxCount) {
-                maxCount = b.count;
-            }
-        }
-        double yMax = niceCeil(maxCount * 1.12);
-        double spanX = Math.max(1e-9, result.binMax - result.binMin);
 
         Font titleFont = new Font(Font.SANS_SERIF, Font.BOLD, 16);
         Font subFont = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
@@ -392,114 +507,104 @@ public final class CoarseElevationHistogram {
         Font smallBold = new Font(Font.SANS_SERIF, Font.BOLD, 10);
 
         g.setFont(titleFont);
-        g.setColor(new Color(0x0f172a));
-        g.drawString(String.format(Locale.ROOT, "Coarse %s Distribution (%s) — seed %s",
-                result.channelName, result.unit, result.seed), padL, 28);
-
+        g.setColor(new Color(COLOR_TEXT_PRIMARY));
+        g.drawString(formatTitle(result), layout.padL(), 28);
         g.setFont(subFont);
-        g.setColor(new Color(0x475569));
-        g.drawString(String.format(Locale.ROOT,
-                "ci=[%d, %d) cj=[%d, %d)  |  n=%d (%s)  |  land %.1f%% / ocean %.1f%%  |  mean %.1f ± %.1f  |  median %.1f  |  [%.0f, %.0f]",
-                result.ci0, result.ci1, result.cj0, result.cj1,
-                result.sampleCount, result.filter,
-                result.landFraction * 100.0, result.oceanFraction * 100.0,
-                result.mean, result.std, result.median,
-                result.min, result.max), padL, 48);
+        g.setColor(new Color(COLOR_TEXT_SECONDARY));
+        g.drawString(formatSubtitle(result, layout.subtitleSeparator()), layout.padL(), 48);
 
         // Horizontal gridlines & Y ticks
         g.setFont(tickFont);
-        int yTicks = 5;
-        for (int t = 0; t <= yTicks; t++) {
-            double val = yMax * t / yTicks;
-            double y = padT + plotH - (val / yMax) * plotH;
-            g.setColor(new Color(0xe2e8f0));
-            g.draw(new Line2D.Double(padL, y, padL + plotW, y));
+        for (int t = 0; t <= Y_TICK_COUNT; t++) {
+            double val = metrics.yMax() * t / Y_TICK_COUNT;
+            double y = layout.padT() + metrics.plotH() - (val / metrics.yMax()) * metrics.plotH();
+            g.setColor(new Color(COLOR_GRID));
+            g.draw(new Line2D.Double(layout.padL(), y, layout.padL() + metrics.plotW(), y));
             String s = String.format(Locale.ROOT, "%.0f", val);
-            FontMetrics fm = g.getFontMetrics();
-            g.setColor(new Color(0x64748b));
-            g.drawString(s, padL - 8 - fm.stringWidth(s), (float) (y + 4));
+            g.setColor(new Color(COLOR_MARKER_MUTED));
+            g.drawString(s, layout.padL() - 8 - g.getFontMetrics().stringWidth(s), (float) (y + 4));
         }
 
-        // Bars
-        Color oceanColor = new Color(59, 130, 246, 224);
-        Color landColor = new Color(31, 157, 107, 224);
-        for (Bin b : result.bins) {
-            if (b.count <= 0) {
+        // Histogram bars
+        Color oceanColor = withAlpha(COLOR_OCEAN, BAR_ALPHA_PNG);
+        Color landColor = withAlpha(COLOR_LAND, BAR_ALPHA_PNG);
+        for (Bin b : result.bins()) {
+            if (b.count() <= 0) {
                 continue;
             }
-            double x0 = padL + ((b.left - result.binMin) / spanX) * plotW;
-            double x1 = padL + ((b.right - result.binMin) / spanX) * plotW;
-            double bh = (b.count / yMax) * plotH;
-            double y = padT + plotH - bh;
-            double bw = Math.max(0.8, x1 - x0 - ((double) plotW / result.bins.size() > 4 ? 0.8 : 0.0));
-            g.setColor(b.center < 0.0 ? oceanColor : landColor);
-            g.fill(new Rectangle2D.Double(x0, y, bw, bh));
+            BarBounds bar = computeBarBounds(b, result, layout, metrics);
+            g.setColor(bar.isOcean() ? oceanColor : landColor);
+            g.fill(new Rectangle2D.Double(bar.x(), bar.y(), bar.width(), bar.height()));
         }
 
+        // Sea-level line & percentile markers
         Stroke baseStroke = g.getStroke();
-        if (result.binMin <= 0.0 && result.binMax >= 0.0) {
-            double x0 = padL + ((0.0 - result.binMin) / spanX) * plotW;
-            g.setColor(new Color(0x0f172a));
-            g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{4f, 3f}, 0f));
-            g.draw(new Line2D.Double(x0, padT, x0, padT + plotH));
+        if (spansZero(result)) {
+            double x0 = metrics.xFor(0.0, result, layout);
+            g.setColor(new Color(COLOR_TEXT_PRIMARY));
+            g.setStroke(new BasicStroke(
+                    1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[] { 4f, 3f }, 0f));
+            g.draw(new Line2D.Double(x0, layout.padT(), x0, layout.padT() + metrics.plotH()));
             g.setStroke(baseStroke);
             g.setFont(smallBold);
-            String txt = "0 (" + result.unit + ")";
-            FontMetrics fm = g.getFontMetrics();
-            g.drawString(txt, (float) (x0 - fm.stringWidth(txt) / 2.0), padT - 6);
+            String txt = "0 (" + result.unit() + ")";
+            g.drawString(txt, (float) (x0 - g.getFontMetrics().stringWidth(txt) / 2.0), layout.padT() - 6);
         }
 
-        drawMarkerPng(g, result.percentiles.getOrDefault("p5", 0.0), "p5", new Color(0x64748b), result.binMin, spanX, padL, padT, plotW, plotH, true, smallBold, baseStroke);
-        drawMarkerPng(g, result.median, "p50", new Color(0xea580c), result.binMin, spanX, padL, padT, plotW, plotH, false, smallBold, baseStroke);
-        drawMarkerPng(g, result.percentiles.getOrDefault("p95", 0.0), "p95", new Color(0x64748b), result.binMin, spanX, padL, padT, plotW, plotH, true, smallBold, baseStroke);
+        drawMarkerPng(g, result.percentiles().getOrDefault("p5", 0.0), "p5", COLOR_MARKER_MUTED,
+                result, layout, metrics, true, smallBold, baseStroke);
+        drawMarkerPng(g, result.median(), "p50", COLOR_MARKER_MEDIAN,
+                result, layout, metrics, false, smallBold, baseStroke);
+        drawMarkerPng(g, result.percentiles().getOrDefault("p95", 0.0), "p95", COLOR_MARKER_MUTED,
+                result, layout, metrics, true, smallBold, baseStroke);
 
-        // Axes
+        // Axes & X ticks
         g.setStroke(new BasicStroke(1.2f));
-        g.setColor(new Color(0x334155));
-        g.draw(new Line2D.Double(padL, padT + plotH, padL + plotW, padT + plotH));
-        g.draw(new Line2D.Double(padL, padT, padL, padT + plotH));
+        g.setColor(new Color(COLOR_AXIS));
+        g.draw(new Line2D.Double(
+                layout.padL(), layout.padT() + metrics.plotH(),
+                layout.padL() + metrics.plotW(), layout.padT() + metrics.plotH()));
+        g.draw(new Line2D.Double(layout.padL(), layout.padT(), layout.padL(), layout.padT() + metrics.plotH()));
 
-        // X ticks
         g.setFont(tickFont);
-        int xTicks = 8;
-        String xFmt = result.signedSqrt ? "%.1f" : "%.0f";
-        for (int t = 0; t <= xTicks; t++) {
-            double val = result.binMin + spanX * t / xTicks;
-            double x = padL + (val - result.binMin) / spanX * plotW;
-            g.setColor(new Color(0x334155));
-            g.draw(new Line2D.Double(x, padT + plotH, x, padT + plotH + 5));
+        String xFmt = result.signedSqrt() ? "%.1f" : "%.0f";
+        for (int t = 0; t <= X_TICK_COUNT; t++) {
+            double val = result.binMin() + metrics.spanX() * t / X_TICK_COUNT;
+            double x = metrics.xFor(val, result, layout);
+            g.setColor(new Color(COLOR_AXIS));
+            g.draw(new Line2D.Double(x, layout.padT() + metrics.plotH(), x, layout.padT() + metrics.plotH() + 5));
             String s = String.format(Locale.ROOT, xFmt, val);
-            FontMetrics fm = g.getFontMetrics();
-            g.setColor(new Color(0x475569));
-            g.drawString(s, (float) (x - fm.stringWidth(s) / 2.0), padT + plotH + 20);
+            g.setColor(new Color(COLOR_TEXT_SECONDARY));
+            g.drawString(s, (float) (x - g.getFontMetrics().stringWidth(s) / 2.0),
+                    layout.padT() + metrics.plotH() + layout.xTickLabelOffset());
         }
 
-        // Axis labels
+        // Axis labels & legend
         g.setFont(labelFont);
-        g.setColor(new Color(0x1e293b));
-        String xLabel = result.channelName + " (" + result.unit + ")";
-        FontMetrics xfm = g.getFontMetrics();
-        g.drawString(xLabel, (float) (padL + plotW / 2.0 - xfm.stringWidth(xLabel) / 2.0), height - 15);
+        g.setColor(new Color(COLOR_TEXT_LABEL));
+        String xLabel = result.channelName() + " (" + result.unit() + ")";
+        g.drawString(xLabel, (float) (layout.padL() + metrics.plotW() / 2.0 - g.getFontMetrics().stringWidth(xLabel) / 2.0),
+                height - layout.xAxisLabelBottomMargin());
 
         String yLabel = "Coarse Pixel Count";
         Graphics2D gr = (Graphics2D) g.create();
-        gr.rotate(-Math.PI / 2.0, 18, padT + plotH / 2.0);
+        gr.rotate(-Math.PI / 2.0, 18, layout.padT() + metrics.plotH() / 2.0);
         FontMetrics yfm = gr.getFontMetrics();
-        gr.drawString(yLabel, (float) (18 - yfm.stringWidth(yLabel) / 2.0), (float) (padT + plotH / 2.0));
+        gr.drawString(yLabel, (float) (18 - yfm.stringWidth(yLabel) / 2.0),
+                (float) (layout.padT() + metrics.plotH() / 2.0));
         gr.dispose();
 
-        // Legend
-        int lx = width - padR - 172;
-        int ly = padT + 8;
+        int lx = width - layout.padR() - layout.legendOffsetX();
+        int ly = layout.padT() + layout.legendOffsetY();
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 10));
-        g.setColor(new Color(0x3b82f6));
+        g.setColor(new Color(COLOR_OCEAN));
         g.fillRect(lx, ly, 10, 10);
-        g.setColor(new Color(0x334155));
+        g.setColor(new Color(COLOR_AXIS));
         g.drawString("Ocean (< 0)", lx + 15, ly + 9);
-        g.setColor(new Color(0x1f9d6b));
+        g.setColor(new Color(COLOR_LAND));
         g.fillRect(lx + 84, ly, 10, 10);
-        g.setColor(new Color(0x334155));
-        g.drawString("Land (>= 0)", lx + 99, ly + 9);
+        g.setColor(new Color(COLOR_AXIS));
+        g.drawString(layout.landLegendLabel(), lx + 99, ly + 9);
 
         g.dispose();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -507,40 +612,89 @@ public final class CoarseElevationHistogram {
         return baos.toByteArray();
     }
 
-    private static void appendMarkerSvg(StringBuilder sb, double val, String label, String color,
-                                        double binMin, double spanX, int padL, int padT, int plotW, int plotH, boolean dotted) {
-        if (val < binMin || val > binMin + spanX) {
+    private static PlotMetrics computePlotMetrics(Result result, int width, int height, ChartLayout layout) {
+        int plotW = width - layout.padL() - layout.padR();
+        int plotH = height - layout.padT() - layout.padB();
+        int maxCount = 1;
+        for (Bin b : result.bins()) {
+            if (b.count() > maxCount) {
+                maxCount = b.count();
+            }
+        }
+        double yMax = niceCeil(maxCount * Y_HEADROOM_FACTOR);
+        double spanX = Math.max(MIN_SPAN_X, result.binMax() - result.binMin());
+        return new PlotMetrics(plotW, plotH, yMax, spanX);
+    }
+
+    private static BarBounds computeBarBounds(Bin bin, Result result, ChartLayout layout, PlotMetrics metrics) {
+        double x0 = metrics.xFor(bin.left(), result, layout);
+        double x1 = metrics.xFor(bin.right(), result, layout);
+        double barH = (bin.count() / metrics.yMax()) * metrics.plotH();
+        double y = layout.padT() + metrics.plotH() - barH;
+        double gap = ((double) metrics.plotW() / result.bins().size() > BAR_GAP_THRESHOLD) ? BAR_GAP_WIDTH : 0.0;
+        double barW = Math.max(MIN_BAR_WIDTH, x1 - x0 - gap);
+        return new BarBounds(x0, y, barW, barH, bin.center() < 0.0);
+    }
+
+    private static boolean spansZero(Result result) {
+        return result.binMin() <= 0.0 && result.binMax() >= 0.0;
+    }
+
+    private static String formatTitle(Result result) {
+        return String.format(Locale.ROOT, "Coarse %s Distribution (%s) — seed %s",
+                result.channelName(), result.unit(), result.seed());
+    }
+
+    private static String formatSubtitle(Result result, String separator) {
+        return String.format(Locale.ROOT,
+                "ci=[%d, %d) cj=[%d, %d)%sn=%d (%s)%sland %.1f%% / ocean %.1f%%%smean %.1f ± %.1f%smedian %.1f%s[%.0f, %.0f]",
+                result.ci0(), result.ci1(), result.cj0(), result.cj1(), separator,
+                result.sampleCount(), result.filter(), separator,
+                result.landFraction() * 100.0, result.oceanFraction() * 100.0, separator,
+                result.mean(), result.std(), separator,
+                result.median(), separator,
+                result.min(), result.max());
+    }
+
+    private static void appendMarkerSvg(
+            StringBuilder sb, double val, String label, int rgb,
+            Result result, ChartLayout layout, PlotMetrics metrics, boolean dotted) {
+        if (val < result.binMin() || val > result.binMin() + metrics.spanX()) {
             return;
         }
-        double x = padL + ((val - binMin) / spanX) * plotW;
+        double x = metrics.xFor(val, result, layout);
+        String color = hexColor(rgb);
         String dash = dotted ? " stroke-dasharray=\"2,3\"" : "";
         sb.append(String.format(Locale.ROOT,
                 "<line x1=\"%.2f\" y1=\"%d\" x2=\"%.2f\" y2=\"%d\" stroke=\"%s\" stroke-width=\"1.2\"%s/>%n",
-                x, padT + 14, x, padT + plotH, color, dash));
+                x, layout.padT() + layout.markerLineTopOffset(), x, layout.padT() + metrics.plotH(), color, dash));
         sb.append(String.format(Locale.ROOT,
                 "<text x=\"%.2f\" y=\"%d\" text-anchor=\"middle\" font-size=\"10\" fill=\"%s\" font-weight=\"600\">%s</text>%n",
-                x, padT + 10, color, esc(label)));
+                x, layout.padT() + layout.markerLabelOffset(), color, esc(label)));
     }
 
-    private static void drawMarkerPng(Graphics2D g, double val, String label, Color color,
-                                      double binMin, double spanX, int padL, int padT, int plotW, int plotH,
-                                      boolean dotted, Font font, Stroke baseStroke) {
-        if (val < binMin || val > binMin + spanX) {
+    private static void drawMarkerPng(
+            Graphics2D g, double val, String label, int rgb,
+            Result result, ChartLayout layout, PlotMetrics metrics,
+            boolean dotted, Font font, Stroke baseStroke) {
+        if (val < result.binMin() || val > result.binMin() + metrics.spanX()) {
             return;
         }
-        double x = padL + ((val - binMin) / spanX) * plotW;
-        g.setColor(color);
-        if (dotted) {
-            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{2f, 3f}, 0f));
-        } else {
-            g.setStroke(new BasicStroke(1.5f));
-        }
-        g.draw(new Line2D.Double(x, padT + 16, x, padT + plotH));
+        double x = metrics.xFor(val, result, layout);
+        g.setColor(new Color(rgb));
+        g.setStroke(dotted
+                ? new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[] { 2f, 3f }, 0f)
+                : new BasicStroke(1.5f));
+        g.draw(new Line2D.Double(x, layout.padT() + layout.markerLineTopOffset(), x, layout.padT() + metrics.plotH()));
         g.setStroke(baseStroke);
         g.setFont(font);
-        FontMetrics fm = g.getFontMetrics();
-        g.drawString(label, (float) (x - fm.stringWidth(label) / 2.0), padT + 11);
+        g.drawString(label, (float) (x - g.getFontMetrics().stringWidth(label) / 2.0),
+                layout.padT() + layout.markerLabelOffset());
     }
+
+    // =========================================================================
+    // Pure math & string utilities
+    // =========================================================================
 
     private static double percentileSorted(double[] sorted, double p) {
         if (sorted.length == 0) {
@@ -569,16 +723,16 @@ public final class CoarseElevationHistogram {
         return 10.0 * base;
     }
 
-    private static double round3(double v) {
-        return Math.round(v * 1000.0) / 1000.0;
+    private static double roundTo(double value, double factor) {
+        return Math.round(value * factor) / factor;
     }
 
-    private static double round6(double v) {
-        return Math.round(v * 1_000_000.0) / 1_000_000.0;
+    private static String hexColor(int rgb) {
+        return String.format(Locale.ROOT, "#%06x", rgb);
     }
 
-    private static double round8(double v) {
-        return Math.round(v * 100_000_000.0) / 100_000_000.0;
+    private static Color withAlpha(int rgb, int alpha) {
+        return new Color((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, alpha);
     }
 
     private static String esc(String s) {
