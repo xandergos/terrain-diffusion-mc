@@ -44,8 +44,8 @@ class PreparedDetailDataTest {
         assertEquals(-0.006f, prep.rawClimate[4 * H * W], 1e-6f);
 
         // Matches worldgen prepare1x exactly
-        HeightmapData wg = TerrainTilePreparer.prepare1x(nativeI0, nativeJ0, H, W, prep.rawElev,
-                prep.rawClimate, null, 0, false, null);
+        HeightmapData wg = TerrainTilePreparer.prepare1x(H, W, prep.rawElev,
+                prep.rawClimate, null, 0);
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
                 int idx = r * W + c;
@@ -113,7 +113,7 @@ class PreparedDetailDataTest {
             }
 
             PreparedDetailData prep = TerrainTilePreparer.prepareDetailDataFromNative(
-                    nativeI0, nativeJ0, H, W, scale, pad, paddedElev, paddedClim, true, false, null);
+                    nativeI0, nativeJ0, H, W, scale, pad, paddedElev, paddedClim, true);
 
             // Compute exact single block-space window reference using prepareUpsampled
             // directly
@@ -139,7 +139,7 @@ class PreparedDetailDataTest {
                 }
             }
             HeightmapData ref = TerrainTilePreparer.prepareUpsampled(
-                    bi1, bj1, bi2, bj2, scale, i1n, j1n, nH, nW, 2, 0, refElev, refClim, false, null);
+                    bi1, bj1, bi2, bj2, scale, i1n, j1n, nH, nW, 2, 0, refElev, refClim);
 
             float pixelSizeM = WorldPipelineModelConfig.nativeResolution() / scale;
             int refPlane = ref.width * ref.height;
@@ -195,10 +195,10 @@ class PreparedDetailDataTest {
 
         HeightmapData unpadded = TerrainTilePreparer.prepareUpsampled(
                 i1, j1, i1 + H, j1 + W, scale, i1n, j1n, nH, nW,
-                nativePad, 0, elev, climate, false, null);
+                nativePad, 0, elev, climate);
         HeightmapData padded = TerrainTilePreparer.prepareUpsampled(
                 i1, j1, i1 + H, j1 + W, scale, i1n, j1n, nH, nW,
-                nativePad, blockBiomePad, elev, climate, false, null);
+                nativePad, blockBiomePad, elev, climate);
 
         assertEquals((H + 2 * blockBiomePad) * (W + 2 * blockBiomePad), padded.elevPadded.length);
         for (int r = 0; r < H; r++) {

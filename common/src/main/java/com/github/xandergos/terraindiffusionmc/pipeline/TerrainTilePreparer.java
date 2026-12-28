@@ -1,11 +1,7 @@
 package com.github.xandergos.terraindiffusionmc.pipeline;
 
-import com.github.xandergos.terraindiffusionmc.pipeline.BiomeNeighborhood.MacroOceanIsolationSnapshot;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider.HeightmapData;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider.PreparedDetailData;
-
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Stateless terrain preparation helpers shared by worldgen tile generation and
@@ -53,8 +49,6 @@ final class TerrainTilePreparer {
         final float[] tempC;
         final float[] precip;
         final boolean[] nearOcean;
-        final boolean[] riverEnclosed;
-        final boolean[] macroOceanIsolated;
 
         DetailOutputBuffers(int size) {
             this.elevMeters = new short[size];
@@ -62,8 +56,6 @@ final class TerrainTilePreparer {
             this.tempC = new float[size];
             this.precip = new float[size];
             this.nearOcean = new boolean[size];
-            this.riverEnclosed = new boolean[size];
-            this.macroOceanIsolated = new boolean[size];
         }
 
         void writeDetailSample(
@@ -76,22 +68,19 @@ final class TerrainTilePreparer {
             this.tempC[idx] = climate[CLIMATE_CHANNEL_TEMP * climatePlane + climateIdx];
             this.precip[idx] = Math.max(0f, climate[CLIMATE_CHANNEL_PRECIP * climatePlane + climateIdx]);
             this.nearOcean[idx] = data.isNearOcean(localX, localZ);
-            this.riverEnclosed[idx] = data.isRiverEnclosed(localX, localZ);
-            this.macroOceanIsolated[idx] = data.isMacroOceanIsolated(localX, localZ);
         }
 
         PreparedDetailData toPrepared(float[] rawElev, float[] rawClimate) {
             return new PreparedDetailData(
                     rawElev, rawClimate, true,
                     elevMeters, slope, tempC, precip,
-                    nearOcean, riverEnclosed, macroOceanIsolated);
+                    nearOcean);
         }
     }
 
     static PreparedDetailData prepareDetailDataFromNative(
             int nativeI0, int nativeJ0, int nativeH, int nativeW, int scale, int pad,
-            float[] paddedElev, float[] paddedClimate, boolean withMcInputs,
-            boolean captureMacroOceanIsolation, MacroOceanIsolationSnapshot isolationSnapshot) {
+            float[] paddedElev, float[] paddedClimate, boolean withMcInputs) {
         int pH = nativeH + 2 * pad;
         int pW = nativeW + 2 * pad;
         int nPlane = nativeH * nativeW;
@@ -102,20 +91,18 @@ final class TerrainTilePreparer {
 
         if (!withMcInputs || rawClimate.data == null) {
             return new PreparedDetailData(
-                    rawElev, rawClimate.data, false, null, null, null, null, null, null, null);
+                    rawElev, rawClimate.data, false, null, null, null, null, null);
         }
 
         DetailOutputBuffers buffers = new DetailOutputBuffers(nPlane);
         if (scale <= 1) {
             prepareDetailScale1(
-                    nativeI0, nativeJ0, nativeH, nativeW, pad,
-                    paddedElev, pW, rawElev, rawClimate.data, nPlane,
-                    captureMacroOceanIsolation, isolationSnapshot, buffers);
+                    nativeH, nativeW, pad,
+                    paddedElev, pW, rawElev, rawClimate.data, nPlane, buffers);
         } else {
             prepareDetailUpsampled(
                     nativeI0, nativeJ0, nativeH, nativeW, scale, pad,
-                    paddedElev, paddedClimate, pW, pPlane, rawClimate.channels,
-                    captureMacroOceanIsolation, isolationSnapshot, buffers);
+                    paddedElev, paddedClimate, pW, pPlane, rawClimate.channels, buffers);
         }
 
         return buffers.toPrepared(rawElev, rawClimate.data);
@@ -125,15 +112,10 @@ final class TerrainTilePreparer {
      * Prepares a native-resolution ({@code scale == 1}) tile.
      */
     static HeightmapData prepare1x(
-            int i1, int j1, int height, int width,
+            int height, int width,
             float[] elevFlat, float[] climate,
-            short[] elevBiomePadded, int elevBiomePad,
-            boolean captureMacroOceanIsolation,
-            MacroOceanIsolationSnapshot isolationSnapshot) {
-        return buildHeightmapData(
-                i1, j1, elevFlat, climate,
-                elevBiomePadded, elevBiomePad, height, width,
-                captureMacroOceanIsolation, isolationSnapshot);
+            short[] elevBiomePadded, int elevBiomePad) {
+        return buildHeightmapData(elevFlat, climate, elevBiomePadded, elevBiomePad, height, width);
     }
 
     /**
@@ -151,9 +133,7 @@ final class TerrainTilePreparer {
             int i1, int j1, int i2, int j2, int scale,
             int i1n, int j1n, int nH, int nW,
             int nativePad, int blockBiomePad,
-            float[] elevNativeFlat, float[] climateNativeFlat,
-            boolean captureMacroOceanIsolation,
-            MacroOceanIsolationSnapshot isolationSnapshot) {
+            float[] elevNativeFlat, float[] climateNativeFlat) {
         int height = i2 - i1;
         int width = j2 - j1;
         float pixelSizeM = NATIVE_RESOLUTION / scale;
@@ -169,10 +149,8 @@ final class TerrainTilePreparer {
         short[] elevBiomePadded = null;
         float[] elevOut;
 
-        // blockBiomePad is the padding at the block-level required to detect e.g.
-        // coasts and riverbanks around a block coordinate.
-        // In actual usage it is clamped at min. LocalTerrainProvider.BIOME_ELEV_PAD =
-        // 12 + 16 = 28.
+        // blockBiomePad is the padding at the block-level required to detect coasts
+        // around a block coordinate (LocalTerrainProvider.BIOME_ELEV_PAD = 12).
         if (blockBiomePad > 0) {
             int paddedH = height + 2 * blockBiomePad;
             int paddedW = width + 2 * blockBiomePad;
@@ -192,10 +170,7 @@ final class TerrainTilePreparer {
             elevOut = addElevationNoise(elevSmooth, elevPadded, i1, j1, height, width, pixelSizeM);
         }
 
-        return buildHeightmapData(
-                i1, j1, elevOut, climate,
-                elevBiomePadded, blockBiomePad, height, width,
-                captureMacroOceanIsolation, isolationSnapshot);
+        return buildHeightmapData(elevOut, climate, elevBiomePadded, blockBiomePad, height, width);
     }
 
     private static float[] extractRawPlane(float[] paddedElev, int pW, int nativeH, int nativeW, int pad) {
@@ -227,9 +202,8 @@ final class TerrainTilePreparer {
     }
 
     private static void prepareDetailScale1(
-            int nativeI0, int nativeJ0, int nativeH, int nativeW, int pad,
+            int nativeH, int nativeW, int pad,
             float[] paddedElev, int pW, float[] rawElev, float[] rawClimate, int nPlane,
-            boolean captureMacroOceanIsolation, MacroOceanIsolationSnapshot isolationSnapshot,
             DetailOutputBuffers buffers) {
         if (pad < MIN_NATIVE_PAD_SCALE1) {
             throw new IllegalArgumentException("scale<=1 preparation requires pad>=1");
@@ -237,8 +211,7 @@ final class TerrainTilePreparer {
         float[] elevPadded1 = cropFlatFromFlat(
                 paddedElev, pW, pad - 1, pad - 1, nativeH + 2, nativeW + 2);
         HeightmapData data = prepare1x(
-                nativeI0, nativeJ0, nativeH, nativeW, rawElev, rawClimate,
-                toFloorShorts(paddedElev), pad, captureMacroOceanIsolation, isolationSnapshot);
+                nativeH, nativeW, rawElev, rawClimate, toFloorShorts(paddedElev), pad);
         short[][] hmPadded = toFloorShorts2D(elevPadded1, nativeH + 2, nativeW + 2);
 
         for (int r = 0; r < nativeH; r++) {
@@ -255,7 +228,6 @@ final class TerrainTilePreparer {
     private static void prepareDetailUpsampled(
             int nativeI0, int nativeJ0, int nativeH, int nativeW, int scale, int pad,
             float[] paddedElev, float[] paddedClimate, int pW, int pPlane, int rawClimCh,
-            boolean captureMacroOceanIsolation, MacroOceanIsolationSnapshot isolationSnapshot,
             DetailOutputBuffers buffers) {
         if (pad < MIN_NATIVE_PAD_UPSAMPLED) {
             throw new IllegalArgumentException("scale>1 preparation requires pad>=3");
@@ -293,7 +265,7 @@ final class TerrainTilePreparer {
 
             HeightmapData strip = prepareUpsampled(
                     bi1, bj1, bi2, bj2, scale, i1n, j1n, sNH, sNW, availNativePad, blockBiomePad,
-                    subElev, subClim, captureMacroOceanIsolation, isolationSnapshot);
+                    subElev, subClim);
             int stripPlane = strip.width * strip.height;
             for (int r = r0; r < r1; r++) {
                 int localZ = 1 + (r - r0) * scale;
@@ -325,42 +297,15 @@ final class TerrainTilePreparer {
     }
 
     private static HeightmapData buildHeightmapData(
-            int i1, int j1, float[] elevFlat, float[] climate,
-            short[] elevPadded, int elevPad, int height, int width,
-            boolean captureMacroOceanIsolation, MacroOceanIsolationSnapshot isolationSnapshot) {
+            float[] elevFlat, float[] climate,
+            short[] elevPadded, int elevPad, int height, int width) {
         short[][] heightmap = new short[height][width];
         for (int r = 0; r < height; r++) {
             for (int c = 0; c < width; c++) {
                 heightmap[r][c] = floorClampToShort(elevFlat[r * width + c]);
             }
         }
-        boolean[] macroOceanIsolated = captureMacroOceanIsolation
-                ? buildMacroOceanIsolationMask(i1, j1, height, width, isolationSnapshot)
-                : null;
-        return new HeightmapData(
-                heightmap, width, height, climate, elevPadded, elevPad, macroOceanIsolated);
-    }
-
-    private static boolean[] buildMacroOceanIsolationMask(
-            int i1, int j1, int height, int width, MacroOceanIsolationSnapshot isolationSnapshot) {
-        boolean[] mask = new boolean[height * width];
-        if (isolationSnapshot == null) {
-            return mask;
-        }
-        int coarseStride = isolationSnapshot.blocksPerCoarsePixel();
-        Map<Long, Boolean> isolationByCell = new HashMap<>();
-        for (int r = 0; r < height; r++) {
-            int blockZ = i1 + r;
-            int ci = Math.floorDiv(blockZ, coarseStride);
-            for (int c = 0; c < width; c++) {
-                int blockX = j1 + c;
-                int cj = Math.floorDiv(blockX, coarseStride);
-                long cellKey = BiomeNeighborhood.coarseCellKey(ci, cj);
-                mask[r * width + c] = isolationByCell.computeIfAbsent(
-                        cellKey, key -> Boolean.TRUE.equals(isolationSnapshot.evaluate(blockX, blockZ)));
-            }
-        }
-        return mask;
+        return new HeightmapData(heightmap, width, height, climate, elevPadded, elevPad);
     }
 
     private static float[] addElevationNoise(

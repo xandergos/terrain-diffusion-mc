@@ -6,7 +6,7 @@ This is fork of [Terrain Diffusion MC](https://github.com/xandergos/terrain-diff
 
 ## Changes in this fork
 
-1. Adds support for generation of all 53 biomes in vanilla Minecraft version 1.21.1 by default, as well as compatibility for **datapacks** that modify those biomes and/or add entirely new ones to the overworld. This is accomplished by rewriting the `TerrainDiffusionBiomeSource` class to add a full set of translation rules + biome location tooling.
+1. Adds support for generation of 50 vanilla overworld biomes in Minecraft version 1.21.1 by default (excluding rivers and mushroom fields), as well as compatibility for **datapacks** that modify biomes and/or add entirely new ones to the overworld. This is accomplished by rewriting the `TerrainDiffusionBiomeSource` class to add a full set of translation rules + biome location tooling.
 2. Updates the ONNX runtime to version 1.32.0, which leads to ~3-4x boosts on terrain inference times, increases CoreML node coverage 90.8–94.2%, and removes the subgraph usage causing `Context leak detected, CoreAnalytics returned false` log spam on macOS.
 
 ## Building from Source

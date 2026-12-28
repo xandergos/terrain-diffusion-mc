@@ -1,0 +1,134 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "Terrain Diffusion MC Fork — Full Source Architecture",
+  "description": "An end-to-end architectural walkthrough of all src/ modules in this Terrain Diffusion MC fork, covering the MultiLoader build, ONNX 1.32.0 diffusion pipeline, 6D multi-noise biome engine, datapack integration, Model Explorer, and test suite.",
+  "isPrimary": true,
+  "steps": [
+    {
+      "title": "Welcome & Loader-Neutral Lifecycle Hub",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/TerrainDiffusionLifecycle.java",
+      "line": 30,
+      "description": "Welcome to the **Terrain Diffusion MC** fork (`1.21.1`). This tour walks through every `**/src` directory in the repository (`buildSrc/src`, `common/src`, `fabric/src`, and `neoforge/src`) so you can see how neural terrain diffusion plugs into Minecraft.\n\n**What sets this fork apart from upstream:**\n1. **All 53 vanilla 1.21.1 biomes + datapack compatibility** via a rewritten 6D multi-noise `TerrainDiffusionBiomeSource`.\n2. **ONNX Runtime 1.32.0 + CoreML MLProgram** optimizations (~3–4x faster inference, >90% CoreML node coverage, no macOS CoreAnalytics log spam).\n3. **Model Explorer & standalone CLI tools** (`explorer/`) with coarse elevation histograms and live 6D climate/biome inspection.\n\n**Mechanism:** `TerrainDiffusionLifecycle` is the single loader-neutral entry point. Both Fabric and NeoForge call `bootstrap(...)`, register the `BiomeSource` and `DensityFunction` codecs, and forward server start/world-load/stop events and the `/td-explore` command here.\n\n**Gotcha:** `initialize()` downloads and loads all three ONNX models unless `-Dterraindiffusion.skipModelInit=true` is set (used by headless tests and standalone coarse-only tools)."
+    },
+    {
+      "title": "MultiLoader Source Sharing & Pinned HF Model Manifest",
+      "file": "buildSrc/src/main/groovy/multiloader-loader.gradle",
+      "line": 34,
+      "description": "**Situation:** Inside `buildSrc/src/main/groovy/`, `multiloader-common.gradle` and `multiloader-loader.gradle` wire `common/src` into both `fabric` and `neoforge` without duplicating code.\n\n**Mechanism:** Both loaders include `common/src/main/java` and `common/src/main/resources` directly in their `main` source sets. During `processResources`, `generateModelAssetManifest` queries the Hugging Face API at a pinned commit (`modelRepositoryRevision`) to emit `model-assets-manifest.json` with SHA-256 checksums and URLs for `coarse_model.onnx`, `base_model.onnx`, `decoder_model.onnx`, and pipeline JSONs.\n\n**Implication:** Any change under `common/src` automatically builds into both Fabric and NeoForge jars, and runtime model verification (`ModelAssetManager`) is tied to the exact HF revision pinned here.\n\n**Gotcha:** Look at lines 15–22: Fabric uses Loom's `splitEnvironmentSourceSets()` (wiring `common/src/client/java` into Fabric's `client` source set), whereas NeoForge merges `common/src/client/java` into `main`. Never reference client-only Minecraft classes from `common/src/main/java`, and remember builds require internet access for the HF manifest step."
+    },
+    {
+      "title": "Fabric Entrypoint (fabric/src/main)",
+      "file": "fabric/src/main/java/com/github/xandergos/terraindiffusionmc/TerrainDiffusionMc.java",
+      "line": 17,
+      "description": "**Situation:** This is the Fabric loader adapter under `fabric/src/main/java/` (paired with `fabric.mod.json` in `fabric/src/main/resources/` and `TerrainDiffusionMcClient.java` in `fabric/src/client/java/`).\n\n**Mechanism:** `onInitialize()` registers the `BiomeSource` and `DensityFunction` codecs directly into `BuiltInRegistries`, passes Fabric's config/game paths into `TerrainDiffusionLifecycle.bootstrap(...)`, and hooks `ServerLifecycleEvents`, `ServerWorldEvents.LOAD`, and `CommandRegistrationCallback`.\n\n**Implication:** Keep Fabric-specific code razor-thin here — all actual worldgen, caching, and explorer logic lives in `common/src` so NeoForge stays in lockstep.\n\n**Gotcha:** Notice the registration order: codecs are registered synchronously during `onInitialize()` before `bootstrap(...)` runs, unlike NeoForge where registration happens later on the mod event bus."
+    },
+    {
+      "title": "NeoForge Entrypoint (neoforge/src/main)",
+      "file": "neoforge/src/main/java/com/github/xandergos/terraindiffusionmc/TerrainDiffusionMc.java",
+      "line": 23,
+      "description": "**Situation:** The NeoForge counterpart under `neoforge/src/main/java/` (with `META-INF/neoforge.mods.toml` and `terrain-diffusion-mc.neoforge.mixins.json` in `neoforge/src/main/resources/`).\n\n**Mechanism:** The constructor binds `onRegister` to `modEventBus` (for `RegisterEvent` on `BIOME_SOURCE` and `DENSITY_FUNCTION_TYPE`), calls `TerrainDiffusionLifecycle.bootstrap(FMLPaths...)`, and subscribes game-lifecycle listeners on `NeoForge.EVENT_BUS`.\n\n**Implication:** Adding a new registry entry or server lifecycle hook requires updating both this class and Fabric's `TerrainDiffusionMc`, while the shared behavior goes once into `TerrainDiffusionLifecycle`.\n\n**Gotcha:** NeoForge forbids hyphens in `@Mod` IDs, so `FML_MOD_ID` is `\"terrain_diffusion_mc\"` while resource namespaces (`MOD_ID`) remain `\"terrain-diffusion-mc\"`. Mixing the two will silently break datapack/registry lookups."
+    },
+    {
+      "title": "Lazy Sliding-Window InfiniteTensor Engine",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/infinitetensor/InfiniteTensor.java",
+      "selection": {
+        "start": {
+          "line": 77,
+          "character": 1
+        },
+        "end": {
+          "line": 125,
+          "character": 6
+        }
+      },
+      "description": "**Situation:** `common/src/main/java/.../infinitetensor/` is the Java port of Terrain Diffusion's unbounded tile-graph engine (`InfiniteTensor`, `MemoryTileStore`, `TensorWindow`, `FloatTensor`).\n\n**Mechanism:** `getSlice(start, end)` recursively resolves upstream dependency windows via `ensureComputed`, then iterates every overlapping output window, intersects its bounds with the requested slice, and overlap-adds weighted tiles into the output `FloatTensor` before triggering LRU eviction (`evictIfNeeded`).\n\n**Implication:** Seamless infinite worlds emerge from overlapping fixed-size ONNX tiles (e.g., 64x64 stride 48 for coarse, 256x256 stride 192 for decoder) blended with linear weight windows — callers just ask for arbitrary pixel slices.\n\n**Gotcha:** `InfiniteTensor` itself is not thread-safe for concurrent writes; only `isRangeCached(...)` is lock-free/thread-safe. All `getSlice` calls must be serialized through `LocalTerrainProvider`'s single-threaded inference executor."
+    },
+    {
+      "title": "ONNX Runtime 1.32.0, CoreML MLProgram & GPU-Slot Swapping",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/OnnxModel.java",
+      "selection": {
+        "start": {
+          "line": 364,
+          "character": 1
+        },
+        "end": {
+          "line": 382,
+          "character": 6
+        }
+      },
+      "description": "**Situation:** `OnnxModel` wraps ONNX Runtime sessions, runtime graph optimization caching (`onnx-cache/`), and GPU provider selection (CUDA -> DirectML -> CoreML -> CPU).\n\n**Mechanism:** This fork upgrades CoreML to ORT 1.32.0's provider-options map API (`buildCoreMLProviderOptions`), selecting `ModelFormat=MLProgram`, `MLComputeUnits=CPUAndNeuralEngine`, `EnableOnSubgraphs=0`, and a content-addressed `ModelCacheDirectory`. Separately, when `inference.offload_models=true`, `claimGpuSlot()` keeps only one of the three models resident in GPU VRAM at a time under `GPU_SLOT_LOCK`.\n\n**Implication:** On Apple Silicon, this boosts inference ~3–4x, raises CoreML node coverage to 90.8–94.2%, and eliminates `CoreAnalytics returned false` log spam and dynamic `mps.concat` crashes.\n\n**Gotcha:** Setting `inference.offload_models=false` with CoreML intentionally throws an `OrtException` (see lines 183–187) because keeping all three CoreML sessions resident simultaneously fails/leaks on macOS."
+    },
+    {
+      "title": "Three-Stage Diffusion Pipeline (Coarse → Latent → Decoder)",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/WorldPipeline.java",
+      "line": 107,
+      "description": "**Situation:** `WorldPipeline` connects `OnnxModel`, `EDMScheduler`, `SyntheticMapFactory`, `GaussianNoisePatch`, and `LaplacianUtils` into three chained `InfiniteTensor` stages.\n\n**Mechanism:**\n1. `coarse`: 20-step DPM-Solver++ on 64x64 tiles (stride 48) conditioned on synthetic elevation/climate maps, producing low-frequency elevation + 4 climate channels.\n2. `latents`: 2-step flow-matching on 64x64 tiles (stride 32).\n3. `residual`: 1-step flow-matching decoder on 256x256 tiles (stride 192), combined with upsampled low-frequency elevation.\n\nThis fork also adds `WorldPipeline.coarseOnly(...)` so standalone tools can run coarse-map exploration and elevation histograms without loading `base_model.onnx` or `decoder_model.onnx`.\n\n**Implication:** Changing the world seed via `setSeed(...)` only rebuilds `SyntheticMapFactory` and clears `MemoryTileStore` — the heavy ONNX models stay loaded.\n\n**Gotcha:** Notice the intentional `(j1, i1)` coordinate swap when calling `syntheticMapFactory.sample(...)` (line 151) to match the Python reference pipeline, and `coarse_pooling != 1` is explicitly rejected at class-init time."
+    },
+    {
+      "title": "LocalTerrainProvider & Padded HeightmapData Tiles",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/LocalTerrainProvider.java",
+      "line": 73,
+      "description": "**Situation:** `LocalTerrainProvider` is the bridge between Minecraft's multi-threaded chunk workers and the single-threaded `WorldPipeline`.\n\n**Mechanism:** Requests are deduplicated via in-flight `FutureTask` maps, executed on a dedicated inference thread, cached in tile/coarse LRU maps, and transformed by `TerrainTilePreparer` into `HeightmapData` (for worldgen) or `PreparedDetailData` (for the explorer). When `scale > 1`, `TerrainTilePreparer` bilinearly upsamples native pixels and injects slope-modulated `FastNoiseLite` detail.\n\n**Implication:** Every `HeightmapData` carries not only the cropped `heightmap[z][x]` and `climate` arrays, but also `elevPadded` (padded by `BIOME_ELEV_PAD`) and precomputed `nearOcean`, `riverEnclosed`, `dryBiomeCells`, and `macroOceanIsolated` masks so vertical biome queries don't recompute radius scans.\n\n**Gotcha:** Tile coordinates in `fetchHeightmap(i1, j1, i2, j2)` are `(Z, X)` row-major (`i = Z`, `j = X`), matching the diffusion pipeline — swapping X and Z here produces transposed terrain vs biomes."
+    },
+    {
+      "title": "Decoupled Neighborhood Geometry Rules",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/BiomeNeighborhood.java",
+      "line": 17,
+      "description": "**Situation:** Added in this fork, `BiomeNeighborhood` holds the pure geometric predicates shared between `TerrainTilePreparer` / `HeightmapData` and `TerrainDiffusionBiomeSource`.\n\n**Mechanism:** It defines coastal detection (`COAST_RADIUS_BLOCKS = 12`, `COAST_MAX_ELEV_METERS = 32`), land-flanked river enclosure (`RIVER_LAND_RADIUS_BLOCKS = 16`, `RIVER_MAX_DEPTH_METERS = 80`), Sobel/central-difference slope, and `MacroOceanIsolationSnapshot` (an immutable 8-neighbor coarse-ocean snapshot for mushroom islands).\n\n**Implication:** Keeping these rules in `pipeline` prevents circular coupling between `LocalTerrainProvider` and `world`, while guaranteeing that worldgen and the Explorer compute identical coastal/river masks.\n\n**Gotcha:** `BIOME_ELEV_PAD` MUST equal `COAST_RADIUS_BLOCKS + RIVER_LAND_RADIUS_BLOCKS` (28 blocks): a coast search can look 12 blocks out, and each candidate water column must then look 16 blocks further to check if it's an enclosed inland river rather than open ocean."
+    },
+    {
+      "title": "Terrain Height to Minecraft DensityFunction",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/world/TerrainDiffusionDensityFunction.java",
+      "line": 52,
+      "description": "**Situation:** Minecraft's `NoiseBasedChunkGenerator` shapes terrain through `DensityFunction`s referenced in `common/src/main/resources/data/terrain-diffusion-mc/worldgen/noise_settings/terrain_diffusion.json`.\n\n**Mechanism:** `compute(...)` and `fillArray(...)` align block `(x, z)` to power-of-two `tileSize` tiles, fetch the `HeightmapData`, convert elevation meters via `HeightConverter.convertToMinecraftHeight(meters, scale)`, and return `surfaceY - blockY` (positive = solid, negative = air). `fillArray` reuses a `FillContext` to avoid redundant cache lookups within the same tile.\n\n**Implication:** Changing the ocean depth curve or vertical scaling in `HeightConverter` immediately reshapes terrain across all chunk columns without touching the ONNX models.\n\n**Gotcha:** `densityForScale` clamps the converted height to `MAX_Y_1_21_1 = 2032` because Minecraft 1.21.1 cannot place blocks above `y = 2031` (this saturation only triggers at scale 6, while `HeightConverter` preserves raw heights for callers like the explorer)."
+    },
+    {
+      "title": "6D Multi-Noise Biome Engine (53 Vanilla + Datapack Biomes)",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/world/TerrainDiffusionBiomeSource.java",
+      "selection": {
+        "start": {
+          "line": 525,
+          "character": 1
+        },
+        "end": {
+          "line": 560,
+          "character": 6
+        }
+      },
+      "description": "**Situation:** This is the centerpiece of the fork. Upstream used a hand-coded `BiomeClassifier` (~250 lines) that could only emit a handful of hardcoded biomes; this fork rewrote `TerrainDiffusionBiomeSource` to target Minecraft's native 6D multi-noise `Climate.ParameterList`.\n\n**Mechanism:** `sampleAtBlock(...)` maps diffusion outputs + `NeighborhoodContext` into all 6 vanilla climate axes (`temperature`, `humidity`, `continentalness`, `erosion`, `depth`, `weirdness`), builds a `Climate.TargetPoint`, and queries `state.overworldParameters().findValue(target)` (plus tag-matched `extraCustomBiomes` for datapacks that add biomes to `#minecraft:is_overworld` without overriding the parameter list).\n\n**Implication:** All 53 vanilla 1.21.1 overworld biomes (including caves, deep dark, rivers, beaches, stony shores, mushroom fields, and alpine peaks) plus modded/datapack biomes work automatically — and `ExplorerServer` calls `sampleBiomeAndClimate(...)` directly so previews match worldgen 1:1.\n\n**Gotcha:** `getNoiseBiome(x, y, z, ...)` receives **quart** coordinates (4-block cells), so it converts via `QuartPos.toBlock(...)` first. Also, `resolveTemperatureAndHumidity` has a lapse-rate fallback when `hasClimate` is false (used by synthetic tests)."
+    },
+    {
+      "title": "Datapack Multi-Noise Override Loader",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/world/DatapackMultiNoiseOverrideLoader.java",
+      "line": 42,
+      "description": "**Situation:** Worldgen datapacks like WWOO (William Wythers' Overhauled Overworld) replace vanilla's biome placement by shipping an explicit `multi_noise` `biomes` list in `dimension/overworld.json` or `worldgen/world_preset/normal.json`.\n\n**Mechanism:** `apply(...)` inspects those two datapack resources, decodes any explicit `minecraft:multi_noise` `biomes` array with `MultiNoiseBiomeSource.DIRECT_CODEC`, and pushes the resulting `Climate.ParameterList` into every `TerrainDiffusionBiomeSource` found in `Registries.LEVEL_STEM` and `Registries.WORLD_PRESET`.\n\n**Implication:** Datapacks that redefine overworld climate boxes seamlessly take effect inside Terrain Diffusion worlds without needing mod-specific patches.\n\n**Gotcha:** Look at the comment on lines 68–75: normal Minecraft gameplay bakes presets into `LEVEL_STEM`, whereas `StandaloneBiomeBootstrap` (used by the standalone explorer) reads `WORLD_PRESET` directly without baking — so both registries must be patched."
+    },
+    {
+      "title": "Server Lifecycle & Surface-Rule Composition Mixins",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/mixin/NoiseBasedChunkGeneratorMixin.java",
+      "line": 14,
+      "description": "**Situation:** `common/src/main/java/.../mixin/` contains three server/common mixins registered in `common/src/main/resources/terrain-diffusion-mc.mixins.json`: `NoiseBasedChunkGeneratorMixin`, `MinecraftServerMixin`, and `BiomeMixin`.\n\n**Mechanism:** `NoiseBasedChunkGeneratorMixin` intercepts `NoiseGeneratorSettings.surfaceRule()` during `buildSurface(...)` and prepends the datapack's overworld surface rules ahead of Terrain Diffusion's base rule via `SurfaceRules.sequence(overworldRule, baseRule)`. Meanwhile, `MinecraftServerMixin` injects `applyDatapackMultiNoiseOverride(...)` at the `HEAD` of `MinecraftServer.createLevels` (before chunk threads start) and overrides `setInitialSpawn` using `SpawnSelector`.\n\n**Implication:** Datapack biomes don't just get their biome IDs — they also get their custom surface blocks (terracotta, podzol, mud, custom stone layers) rendered onto diffused terrain.\n\n**Gotcha:** Because `overworldRule` runs *before* `baseRule` in `SurfaceRules.sequence`, any catch-all rule in a datapack's overworld surface rules will take precedence over Terrain Diffusion's defaults."
+    },
+    {
+      "title": "Client World-Scale UI & Worldgen Preset Resources",
+      "file": "common/src/client/java/com/github/xandergos/terraindiffusionmc/mixin/client/CreateWorldScreenWorldTabMixin.java",
+      "line": 47,
+      "description": "**Situation:** `common/src/client/java/` wires the client-side world creation UI, while `common/src/main/resources/data/terrain-diffusion-mc/` defines the `terrain_diffusion` world preset, `noise_settings`, 3 sparse mod biomes, and 6 scale-specific `dimension_type` JSONs (`scale_1` through `scale_6`).\n\n**Mechanism:** `CreateWorldScreenWorldTabMixin` detects when the **Terrain Diffusion** world type is selected, enables vanilla's \"Customize\" button, and intercepts `openPresetEditor` to open `WorldScaleSettingsScreen` (choosing 1x–6x scale). The chosen scale is stashed in `WorldScaleSelectionState` and persisted per-world by `WorldScaleManager.initializeForWorld(...)`.\n\n**Implication:** Players can pick world scale (blocks per native 30m pixel) per save without editing config files, and each scale maps to an appropriate dimension height.\n\n**Gotcha:** Client mixins live in a separate config (`terrain-diffusion-mc.client.mixins.json`) and source root (`common/src/client/java`) so dedicated servers never attempt to load `net.minecraft.client.*` classes."
+    },
+    {
+      "title": "Model Explorer HTTP Server & Standalone CLI",
+      "file": "common/src/main/java/com/github/xandergos/terraindiffusionmc/explorer/ExplorerServer.java",
+      "line": 112,
+      "description": "**Situation:** `common/src/main/java/.../explorer/` powers both the in-game `/td-explore` web UI (`common/src/main/resources/assets/terrain-diffusion-mc/explorer/index.html`) and the headless `StandaloneExplorerMain` / `CoarseHistogramCli` developer tools.\n\n**Mechanism:** `ExplorerServer.start(...)` spins up an embedded `com.sun.net.httpserver.HttpServer` on a single daemon thread exposing coarse/detail PNGs, binary raw channels, zero-aligned `CoarseElevationHistogram` endpoints (JSON/CSV/SVG/PNG), and live 6D Minecraft climate & biome maps evaluated through the active `TerrainDiffusionBiomeSource`. `StandaloneExplorerMain` bootstraps Minecraft 1.21.1 registries via `StandaloneBiomeBootstrap` (even with `--datapack` flags and `--coarse-only`) without launching the game.\n\n**Implication:** You can iterate on biome rules, ocean depth curves, and datapack compatibility in seconds from the terminal and inspect exact 6D climate values per pixel.\n\n**Gotcha:** `ExplorerServer` caches a single `DetailBundle` for instant layer switching and routes all inference through `LocalTerrainProvider`'s executor — always call `ExplorerServer.setBiomeSource(null)` and `stop()` on server shutdown (as `TerrainDiffusionLifecycle` does) to avoid leaking a stale world's registry."
+    },
+    {
+      "title": "Headless JUnit 5 Evaluation & Unit Test Suite (fabric/src/test)",
+      "directory": "fabric/src/test/java/com/github/xandergos/terraindiffusionmc",
+      "description": "**Situation:** `fabric/src/test/java/com/github/xandergos/terraindiffusionmc/` houses the fork's automated test suite, runnable via `./gradlew :fabric:test`.\n\n**Mechanism:** Because Fabric Loom provides full Minecraft 1.21.1 classes on the test classpath, tests here bootstrap vanilla registries headlessly without starting a client or GPU:\n- `eval/DatapackCompatEvalTest.java`: end-to-end biome distribution, datapack override, and worldgen evaluation harness.\n- `pipeline/OnnxModelCoreMLOptionsTest.java`: verifies ORT 1.32.0 CoreML provider option maps and macOS arm64 session creation.\n- `pipeline/BiomeNeighborhoodTest.java` & `PreparedDetailDataTest.java`: verify coastal/river masks, padding, and upsampled detail alignment.\n- `explorer/CoarseElevationHistogramTest.java` & `pipeline/ModelAssetManagerTest.java`: verify histogram binning and asset manifest checks.\n\n**Implication:** Before touching biome thresholds, elevation padding, or ONNX options, run `:fabric:test` to catch regressions in seconds.\n\n**Gotcha:** Tests live under `fabric/src/test` rather than `common/src/test` because `common` compiles against vanilla/parchment stubs without Loom's full runtime classpath."
+    },
+    {
+      "title": "Where to Go Next",
+      "description": "You now have the full map of every `**/src` directory in this fork — from Gradle's MultiLoader & HF manifest wiring, through `InfiniteTensor` + ORT 1.32.0 `OnnxModel` + `WorldPipeline`, into `LocalTerrainProvider`, `TerrainDiffusionDensityFunction`, the 6D `TerrainDiffusionBiomeSource` + datapack override loader, mixins, the Model Explorer, and `:fabric:test`.\n\n**What you can do now:**\n- Tune biome rules or datapack overrides in `TerrainDiffusionBiomeSource.java` and verify them immediately in `StandaloneExplorerMain` or `./gradlew :fabric:test`.\n- Build platform-specific jars with `./gradlew buildCpu` (macOS CoreML/CPU), `./gradlew buildCuda`, or `./gradlew buildWindows`.\n- Avoid editing `common/src/main` with client imports or bypassing `LocalTerrainProvider`'s single-threaded inference executor.\n\n**Suggested follow-up tours:**\n1. **Deep-Dive: 6D Multi-Noise Biome Mapping & Datapack Overrides** — step through every climate axis, river/coast/mushroom heuristic, and `DatapackCompatEvalTest`.\n2. **Deep-Dive: Diffusion Math & InfiniteTensor Tiling** — trace `EDMScheduler`, `GaussianNoisePatch`, `LaplacianUtils`, and `TerrainTilePreparer`.\n3. **Model Explorer Frontend & Histogram Pipeline** — walk through `explorer/index.html`, `CoarseElevationHistogram.java`, and `StandaloneBiomeBootstrap.java`."
+    }
+  ]
+}

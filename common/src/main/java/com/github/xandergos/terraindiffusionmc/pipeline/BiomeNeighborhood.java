@@ -1,38 +1,24 @@
 package com.github.xandergos.terraindiffusionmc.pipeline;
 
-import java.util.Map;
-
 /**
  * Pure elevation-neighborhood rules shared by terrain preparation and biome
  * classification.
  *
  * <p>
  * Keeping these constants and geometric predicates in the {@code pipeline}
- * package prevents
- * circular coupling between {@link LocalTerrainProvider} and the biome source
- * while giving
- * coastal, river-enclosure, slope, and macro-ocean isolation checks a single
- * definition.
+ * package prevents circular coupling between {@link LocalTerrainProvider} and
+ * the biome source while giving coastal and slope checks a single definition.
  */
 public final class BiomeNeighborhood {
 
     public static final int COAST_RADIUS_BLOCKS = 12;
     public static final short COAST_MAX_ELEV_METERS = 32;
-    public static final int RIVER_LAND_RADIUS_BLOCKS = 16;
-    public static final short RIVER_MAX_DEPTH_METERS = 80;
-    public static final int MUSHROOM_MIN_OCEAN_NEIGHBORS = 5;
 
     /**
      * Padding required around a tile so a coast search
-     * ({@value #COAST_RADIUS_BLOCKS} blocks)
-     * followed by a land-enclosure search ({@value #RIVER_LAND_RADIUS_BLOCKS}
-     * blocks) stays
-     * within real terrain samples.
+     * ({@value #COAST_RADIUS_BLOCKS} blocks) stays within real terrain samples.
      */
-    public static final int BIOME_ELEV_PAD = COAST_RADIUS_BLOCKS + RIVER_LAND_RADIUS_BLOCKS;
-
-    private static final int MACRO_OCEAN_NEIGHBOR_COUNT = 8;
-    private static final int[][] LAND_ENCLOSURE_AXES = { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 } };
+    public static final int BIOME_ELEV_PAD = COAST_RADIUS_BLOCKS;
 
     private BiomeNeighborhood() {
     }
@@ -48,45 +34,8 @@ public final class BiomeNeighborhood {
     }
 
     /**
-     * Looks up coarse elevation (in meters) for coarse cell {@code (ci, cj)}, or
-     * returns
-     * {@code null} when that coarse sample is unavailable.
-     */
-    @FunctionalInterface
-    public interface CoarseElevationLookup {
-        Short elevationAt(int ci, int cj);
-    }
-
-    public record NeighborhoodMasks(
-            boolean[] nearOcean,
-            boolean[] riverEnclosed,
-            boolean[] dryBiomeCells) {
-    }
-
-    /**
-     * Immutable coarse-elevation snapshot captured alongside a terrain tile so
-     * mushroom-island
-     * isolation remains stable regardless of subsequent coarse-cache eviction.
-     */
-    public record MacroOceanIsolationSnapshot(Map<Long, Short> elevations, int blocksPerCoarsePixel) {
-
-        /**
-         * Evaluates the 8-neighbor coarse-ocean ring around {@code (blockX, blockZ)}.
-         * Returns {@code null} if any of the 8 surrounding coarse cells is missing from
-         * the snapshot.
-         */
-        public Boolean evaluate(int blockX, int blockZ) {
-            int centerCi = Math.floorDiv(blockZ, blocksPerCoarsePixel);
-            int centerCj = Math.floorDiv(blockX, blocksPerCoarsePixel);
-            return isMacroOceanIsolated(
-                    centerCi, centerCj, (ci, cj) -> elevations.get(coarseCellKey(ci, cj)));
-        }
-    }
-
-    /**
      * Packs coarse row/column indices {@code (ci, cj)} into a single map key: high
-     * 32 bits
-     * hold {@code ci} and low 32 bits hold {@code cj}.
+     * 32 bits hold {@code ci} and low 32 bits hold {@code cj}.
      */
     public static long coarseCellKey(int ci, int cj) {
         return (((long) ci) << 32) ^ (cj & 0xffffffffL);
@@ -102,8 +51,7 @@ public final class BiomeNeighborhood {
 
     /**
      * Returns true when a low dry column lies within {@link #COAST_RADIUS_BLOCKS}
-     * of non-enclosed
-     * ocean water (excluding land-flanked inland river channels).
+     * of submerged water ({@code elevation < 0}).
      */
     public static boolean isNearOcean(ElevationGrid grid, short centerElev, int localX, int localZ) {
         return isCoastalElevation(centerElev)
@@ -111,41 +59,18 @@ public final class BiomeNeighborhood {
     }
 
     /**
-     * Returns true when a shallow submerged column (no deeper than
-     * {@link #RIVER_MAX_DEPTH_METERS})
-     * has dry land on opposing sides along at least one axis within
-     * {@link #RIVER_LAND_RADIUS_BLOCKS}.
-     */
-    public static boolean isRiverEnclosed(ElevationGrid grid, short centerElev, int localX, int localZ) {
-        return centerElev < 0
-                && centerElev >= -RIVER_MAX_DEPTH_METERS
-                && isEnclosedByLand(grid, localX, localZ, RIVER_LAND_RADIUS_BLOCKS);
-    }
-
-    /**
-     * Precomputes coastal and river-enclosure decisions for a whole terrain tile.
+     * Precomputes coastal proximity decisions for a whole terrain tile.
      *
      * <p>
      * The coastal halo includes the full coast radius around the tile. Each
-     * possible ocean
-     * source is evaluated for enclosure once, then its exact circular influence is
-     * applied to
-     * the tile with horizontal interval differences.
+     * submerged column in the halo applies its circular influence to the tile
+     * with horizontal interval differences.
      */
-    public static NeighborhoodMasks computeNeighborhoodMasks(
-            ElevationGrid grid, int width, int height) {
+    public static boolean[] computeNearOceanMask(ElevationGrid grid, int width, int height) {
         boolean[] nearOcean = new boolean[width * height];
-        boolean[] riverEnclosed = new boolean[width * height];
-        boolean[] dryBiomeCells = new boolean[width * height];
-
-        // Ocean sources may lie outside the requested tile but within the coast radius.
-        // The enclosure cache covers this padded halo, not just the visible tile.
-        int haloWidth = width + 2 * COAST_RADIUS_BLOCKS;
-        int haloHeight = height + 2 * COAST_RADIUS_BLOCKS;
-        byte[] enclosureState = new byte[haloWidth * haloHeight];
 
         // Coastal results only matter for columns in the low, dry elevation band.
-        // Detect such a column first so all-land tiles can skip the ocean-source sweep.
+        // Detect such a column first so highland/ocean-only tiles can skip the halo sweep.
         boolean hasCoastalCandidate = false;
         for (int localZ = 0; localZ < height && !hasCoastalCandidate; localZ++) {
             for (int localX = 0; localX < width; localX++) {
@@ -155,50 +80,23 @@ public final class BiomeNeighborhood {
                 }
             }
         }
-
-        // Compute the tile-local properties that do not depend on ocean reachability.
-        // Shallow submerged columns use the shared enclosure cache; deeper water is
-        // intentionally excluded from river enclosure.
-        for (int localZ = 0; localZ < height; localZ++) {
-            for (int localX = 0; localX < width; localX++) {
-                short elevation = grid.elevAtOffset(localX, localZ, 0, 0);
-                if (elevation < 0 && elevation >= -RIVER_MAX_DEPTH_METERS) {
-                    int idx = localZ * width + localX;
-                    riverEnclosed[idx] = isCachedEnclosed(
-                            grid, localX, localZ, haloWidth, enclosureState);
-                }
-                // Mushroom-field assignment is zoomed to 4x4 biome cells, so record
-                // whether the full cell is dry rather than only the sampled column.
-                dryBiomeCells[localZ * width + localX] = isBiomeCellDry(
-                        grid, localX, localZ);
-            }
-        }
-
-        // With no coastal-elevation candidates, river and dryness masks are complete
-        // and the coastal mask can remain entirely false.
         if (!hasCoastalCandidate) {
-            return new NeighborhoodMasks(nearOcean, riverEnclosed, dryBiomeCells);
+            return nearOcean;
         }
 
         // Build horizontal difference arrays for circular ocean influence. For each
-        // qualifying water source, addCoastalSource records +1 at the start and -1
-        // after the end of every affected row interval.
+        // submerged source in the padded halo, addCoastalSource records +1 at the start
+        // and -1 after the end of every affected row interval.
+        int haloWidth = width + 2 * COAST_RADIUS_BLOCKS;
+        int haloHeight = height + 2 * COAST_RADIUS_BLOCKS;
         int[] coastalIntervals = new int[height * (width + 1)];
         for (int hz = 0; hz < haloHeight; hz++) {
             int localZ = hz - COAST_RADIUS_BLOCKS;
             for (int hx = 0; hx < haloWidth; hx++) {
                 int localX = hx - COAST_RADIUS_BLOCKS;
-                short elevation = grid.elevAtOffset(localX, localZ, 0, 0);
-
-                // Dry cells are not ocean sources. Shallow water is also excluded
-                // when enclosed by opposing banks, because that represents a river.
-                // Deep water cannot be a qualifying river, so it remains an ocean source.
-                if (elevation >= 0
-                        || (elevation >= -RIVER_MAX_DEPTH_METERS
-                                && isCachedEnclosed(grid, localX, localZ, haloWidth, enclosureState))) {
-                    continue;
+                if (grid.elevAtOffset(localX, localZ, 0, 0) < 0) {
+                    addCoastalSource(localX, localZ, width, height, coastalIntervals);
                 }
-                addCoastalSource(localX, localZ, width, height, coastalIntervals);
             }
         }
 
@@ -210,40 +108,11 @@ public final class BiomeNeighborhood {
             int intervalRow = z * (width + 1);
             for (int x = 0; x < width; x++) {
                 active += coastalIntervals[intervalRow + x];
-                int idx = z * width + x;
-                nearOcean[idx] = active > 0
+                nearOcean[z * width + x] = active > 0
                         && isCoastalElevation(grid.elevAtOffset(x, z, 0, 0));
             }
         }
-        return new NeighborhoodMasks(nearOcean, riverEnclosed, dryBiomeCells);
-    }
-
-    /**
-     * Checks the 8 surrounding coarse neighbors of {@code (centerCi, centerCj)} for
-     * ocean
-     * ({@code elevation < 0}). Returns {@code null} when fewer than all 8 neighbors
-     * are available.
-     */
-    public static Boolean isMacroOceanIsolated(int centerCi, int centerCj, CoarseElevationLookup lookup) {
-        int available = 0;
-        int ocean = 0;
-        for (int dr = -1; dr <= 1; dr++) {
-            for (int dc = -1; dc <= 1; dc++) {
-                if (dr == 0 && dc == 0) {
-                    continue;
-                }
-                Short elevation = lookup.elevationAt(centerCi + dr, centerCj + dc);
-                if (elevation != null) {
-                    available++;
-                    if (elevation < 0) {
-                        ocean++;
-                    }
-                }
-            }
-        }
-        return available == MACRO_OCEAN_NEIGHBOR_COUNT
-                ? ocean >= MUSHROOM_MIN_OCEAN_NEIGHBORS
-                : null;
+        return nearOcean;
     }
 
     /**
@@ -278,51 +147,12 @@ public final class BiomeNeighborhood {
                 if ((dx == 0 && dz == 0) || dx * dx + dz * dz > r2) {
                     continue;
                 }
-                short elevation = grid.elevAtOffset(localX, localZ, dx, dz);
-                if (elevation < 0
-                        && !isRiverEnclosed(grid, elevation, localX + dx, localZ + dz)) {
+                if (grid.elevAtOffset(localX, localZ, dx, dz) < 0) {
                     return true;
                 }
             }
         }
         return false;
-    }
-
-    private static boolean isEnclosedByLand(ElevationGrid grid, int localX, int localZ, int radius) {
-        int diagRadius = Math.max(1, (int) Math.round(radius / Math.sqrt(2.0)));
-        for (int[] axis : LAND_ENCLOSURE_AXES) {
-            int maxStep = axis[0] != 0 && axis[1] != 0 ? diagRadius : radius;
-            if (hasLandAlongRay(grid, localX, localZ, axis[0], axis[1], maxStep)
-                    && hasLandAlongRay(grid, localX, localZ, -axis[0], -axis[1], maxStep)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasLandAlongRay(
-            ElevationGrid grid, int localX, int localZ, int stepX, int stepZ, int maxStep) {
-        for (int d = 1; d <= maxStep; d++) {
-            if (grid.elevAtOffset(localX, localZ, stepX * d, stepZ * d) >= 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isCachedEnclosed(
-            ElevationGrid grid, int localX, int localZ, int haloWidth, byte[] enclosureState) {
-        int haloX = localX + COAST_RADIUS_BLOCKS;
-        int haloZ = localZ + COAST_RADIUS_BLOCKS;
-        int idx = haloZ * haloWidth + haloX;
-        byte cached = enclosureState[idx];
-        if (cached != 0) {
-            return cached == 2;
-        }
-        boolean enclosed = isEnclosedByLand(
-                grid, localX, localZ, RIVER_LAND_RADIUS_BLOCKS);
-        enclosureState[idx] = (byte) (enclosed ? 2 : 1);
-        return enclosed;
     }
 
     private static void addCoastalSource(
@@ -343,16 +173,5 @@ public final class BiomeNeighborhood {
                 coastalIntervals[row + x1 + 1]--;
             }
         }
-    }
-
-    private static boolean isBiomeCellDry(ElevationGrid grid, int localX, int localZ) {
-        for (int dz = 0; dz < 4; dz++) {
-            for (int dx = 0; dx < 4; dx++) {
-                if (grid.elevAtOffset(localX, localZ, dx, dz) < 0) {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 }
