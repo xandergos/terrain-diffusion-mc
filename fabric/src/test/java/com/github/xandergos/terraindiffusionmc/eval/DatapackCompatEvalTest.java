@@ -6,7 +6,6 @@ import com.github.xandergos.terraindiffusionmc.infinitetensor.FloatTensor;
 import com.github.xandergos.terraindiffusionmc.infinitetensor.InfiniteTensor;
 import com.github.xandergos.terraindiffusionmc.infinitetensor.MemoryTileStore;
 import com.github.xandergos.terraindiffusionmc.infinitetensor.TensorWindow;
-import com.github.xandergos.terraindiffusionmc.pipeline.BiomeClassifier;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider.CoarseSample;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider.HeightmapData;
@@ -299,11 +298,11 @@ public class DatapackCompatEvalTest {
         boolean verifiedBiomeCellGuard = false;
         for (int x = -2048; x <= 2048 && !verifiedBiomeCellGuard; x += 16) {
             var dryCell = terrainSource.sampleSurfaceBiomeAndClimate(
-                    x, 0, (short) 50, BiomeClassifier.PLAINS, 0.0f, 14.0f, 900.0f, true,
+                    x, 0, (short) 50, 0.0f, 14.0f, 900.0f, true,
                     new TerrainDiffusionBiomeSource.NeighborhoodContext(false, false, true, true));
             if (dryCell.biome().is(Biomes.MUSHROOM_FIELDS)) {
                 var wetCell = terrainSource.sampleSurfaceBiomeAndClimate(
-                        x, 0, (short) 50, BiomeClassifier.PLAINS, 0.0f, 14.0f, 900.0f, true,
+                        x, 0, (short) 50, 0.0f, 14.0f, 900.0f, true,
                         new TerrainDiffusionBiomeSource.NeighborhoodContext(false, false, true, false));
                 assertFalse(wetCell.biome().is(Biomes.MUSHROOM_FIELDS),
                         "A 4x4 biome cell containing submerged terrain must not be mushroom_fields");
@@ -412,14 +411,12 @@ public class DatapackCompatEvalTest {
     private static HeightmapData syntheticTileByX(
             int h, int w, int j1, int pad, java.util.function.IntUnaryOperator elevByX) {
         short[][] hm = new short[h][w];
-        short[][] bm = new short[h][w];
         float[] clim = new float[5 * h * w];
         int plane = h * w;
         for (int r = 0; r < h; r++) {
             for (int c = 0; c < w; c++) {
                 short elev = (short) elevByX.applyAsInt(j1 + c);
                 hm[r][c] = elev;
-                bm[r][c] = elev < 0 ? (short) 44 : (short) 1;
                 int idx = r * w + c;
                 clim[idx] = 14.0f;
                 clim[plane + idx] = 450.0f;
@@ -429,7 +426,7 @@ public class DatapackCompatEvalTest {
             }
         }
         if (pad <= 0) {
-            return new HeightmapData(hm, bm, w, h, clim);
+            return new HeightmapData(hm, w, h, clim);
         }
         int paddedW = w + 2 * pad;
         short[] padded = new short[(h + 2 * pad) * paddedW];
@@ -438,7 +435,7 @@ public class DatapackCompatEvalTest {
                 padded[r * paddedW + c] = (short) elevByX.applyAsInt(j1 + c - pad);
             }
         }
-        return new HeightmapData(hm, bm, w, h, clim, padded, pad);
+        return new HeightmapData(hm, w, h, clim, padded, pad);
     }
 
     private static HeightmapData uniformTile(int h, int w, short elev, float tempC, float precip) {
@@ -448,16 +445,13 @@ public class DatapackCompatEvalTest {
     private static HeightmapData uniformTile(
             int h, int w, short elev, float tempC, float precip, boolean macroOceanIsolated) {
         short[][] hm = new short[h][w];
-        short[][] bm = new short[h][w];
         float[] clim = new float[5 * h * w];
         boolean[] macroIsolation = new boolean[h * w];
         Arrays.fill(macroIsolation, macroOceanIsolated);
         int plane = h * w;
-        short bid = elev < 0 ? (short) 44 : (short) 1;
         for (int r = 0; r < h; r++) {
             for (int c = 0; c < w; c++) {
                 hm[r][c] = elev;
-                bm[r][c] = bid;
                 int idx = r * w + c;
                 clim[idx] = tempC;
                 clim[plane + idx] = 450.0f;
@@ -466,7 +460,7 @@ public class DatapackCompatEvalTest {
                 clim[4 * plane + idx] = -0.006f;
             }
         }
-        return new HeightmapData(hm, bm, w, h, clim, null, 0, macroIsolation);
+        return new HeightmapData(hm, w, h, clim, null, 0, macroIsolation);
     }
 
     private static String vanillaSampleMissing(Set<ResourceLocation> found) {
@@ -485,11 +479,10 @@ public class DatapackCompatEvalTest {
             int height = i2 - i1;
             int width = j2 - j1;
             short[][] heights = new short[height][width];
-            short[][] biomeIds = new short[height][width];
             for (short[] row : heights) {
                 Arrays.fill(row, (short) 10_000);
             }
-            return new HeightmapData(heights, biomeIds, width, height);
+            return new HeightmapData(heights, width, height);
         });
         WorldScaleManager.setScaleForTesting(6);
         try {
@@ -529,12 +522,9 @@ public class DatapackCompatEvalTest {
         int tileBudget = Integer.getInteger("terraindiffusion.locateMaxTiles", 256);
         Set<String> suppliedTileOrigins = new HashSet<>();
         short[][] heights = new short[tileSize][tileSize];
-        short[][] biomeIds = new short[tileSize][tileSize];
         for (short[] row : heights)
             Arrays.fill(row, (short) 100);
-        for (short[] row : biomeIds)
-            Arrays.fill(row, (short) 1);
-        HeightmapData flatTile = new HeightmapData(heights, biomeIds, tileSize, tileSize);
+        HeightmapData flatTile = new HeightmapData(heights, tileSize, tileSize);
 
         LocalTerrainProvider.setTestHeightmapSupplier((i1, j1, i2, j2) -> {
             suppliedTileOrigins.add(i1 + ":" + j1);
@@ -571,12 +561,9 @@ public class DatapackCompatEvalTest {
         int previousScale = WorldScaleManager.getCurrentScale();
         int tileSize = TerrainDiffusionConfig.tileSize();
         short[][] heights = new short[tileSize][tileSize];
-        short[][] biomeIds = new short[tileSize][tileSize];
         for (short[] row : heights)
             Arrays.fill(row, (short) 100);
-        for (short[] row : biomeIds)
-            Arrays.fill(row, (short) 1);
-        HeightmapData cachedSpawnTile = new HeightmapData(heights, biomeIds, tileSize, tileSize);
+        HeightmapData cachedSpawnTile = new HeightmapData(heights, tileSize, tileSize);
         HeightmapData desertTile = uniformTile(tileSize, tileSize, (short) 120, 28.0f, 120.0f, false);
 
         java.util.concurrent.atomic.AtomicInteger highResFetches = new java.util.concurrent.atomic.AtomicInteger();
@@ -1735,16 +1722,13 @@ public class DatapackCompatEvalTest {
             }
         }
 
-        short[] biomeFlat = BiomeClassifier.classify(elev, climate, i1, j1, elevPadded, H, W, 15.0f);
         short[][] hm = new short[H][W];
-        short[][] bm = new short[H][W];
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
                 hm[r][c] = (short) Math.max(-32768, Math.min(32767, (int) Math.floor(elev[r * W + c])));
-                bm[r][c] = biomeFlat[r * W + c];
             }
         }
-        return new HeightmapData(hm, bm, W, H, climate);
+        return new HeightmapData(hm, W, H, climate);
     }
 
     private static Path locateCommonResourcesRoot() {

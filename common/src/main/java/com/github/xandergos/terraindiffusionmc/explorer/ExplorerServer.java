@@ -1080,7 +1080,6 @@ public final class ExplorerServer {
                     int idx = r * W + c;
                     int blockX = (j0 + c) * scale;
                     short elevMeters = prepared.mcElevMeters[idx];
-                    short baseBiomeId = prepared.mcBaseBiomeIds[idx];
                     float slope = prepared.mcSlope[idx];
                     float tempC = prepared.mcTempC[idx];
                     float precip = prepared.mcPrecip[idx];
@@ -1092,9 +1091,9 @@ public final class ExplorerServer {
                             nearOcean, riverEnclosed, macroOceanIsolated, elevMeters >= 0);
 
                     BiomeClimateSample sample = yOverride != null
-                            ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevMeters, baseBiomeId, slope, tempC,
+                            ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevMeters, slope, tempC,
                                     precip, true, context)
-                            : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevMeters, baseBiomeId, slope, tempC,
+                            : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevMeters, slope, tempC,
                                     precip, true, context);
 
                     String id = sample.biomeId().toString();
@@ -1188,9 +1187,9 @@ public final class ExplorerServer {
                 NeighborhoodContext context = NeighborhoodContext.coarseOnly(macroOceanIsolated);
 
                 BiomeClimateSample sample = yOverride != null
-                        ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevShort, (short) 1, 0f, tempC, precip,
+                        ? bs.sampleBiomeAndClimate(blockX, yOverride, blockZ, elevShort, 0f, tempC, precip,
                                 true, context)
-                        : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevShort, (short) 1, 0f, tempC, precip,
+                        : bs.sampleSurfaceBiomeAndClimate(blockX, blockZ, elevShort, 0f, tempC, precip,
                                 true, context);
 
                 String id = sample.biomeId().toString();

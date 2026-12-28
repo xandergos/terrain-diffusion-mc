@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PreparedDetailDataTest {
 
     @Test
-    void scale1MatchesWorldgenInputsAndDetectsSwamp() {
+    void scale1MatchesWorldgenInputsAndSwampErosionRespondsToHumidity() {
         int nativeI0 = 10, nativeJ0 = -20, H = 12, W = 12, pad = 1;
         int pH = H + 2 * pad, pW = W + 2 * pad;
         float[] paddedElev = new float[pH * pW];
@@ -24,7 +24,7 @@ class PreparedDetailDataTest {
         for (int r = 0; r < pH; r++) {
             for (int c = 0; c < pW; c++) {
                 int idx = r * pW + c;
-                // Flat warm humid lowland -> BiomeClassifier yields SWAMP (6)
+                // Flat warm humid lowland -> high humidity biases erosion into E6 (swamp / mangrove_swamp)
                 paddedElev[idx] = 80.5f + 0.25f * r;
                 paddedClim[idx] = 22.0f; // temp C
                 paddedClim[pPlane + idx] = 400.0f; // t_season (tStd=4)
@@ -44,24 +44,16 @@ class PreparedDetailDataTest {
         assertEquals(-0.006f, prep.rawClimate[4 * H * W], 1e-6f);
 
         // Matches worldgen prepare1x exactly
-        float[] elevPad1 = paddedElev;
-        HeightmapData wg = TerrainTilePreparer.prepare1x(nativeI0, nativeJ0, H, W, prep.rawElev, elevPad1,
+        HeightmapData wg = TerrainTilePreparer.prepare1x(nativeI0, nativeJ0, H, W, prep.rawElev,
                 prep.rawClimate, null, 0, false, null);
-        boolean sawSwamp = false;
         for (int r = 0; r < H; r++) {
             for (int c = 0; c < W; c++) {
                 int idx = r * W + c;
                 assertEquals(wg.heightmap[r][c], prep.mcElevMeters[idx]);
-                assertEquals(wg.biomeIds[r][c], prep.mcBaseBiomeIds[idx]);
-                if (prep.mcBaseBiomeIds[idx] == BiomeClassifier.SWAMP) {
-                    sawSwamp = true;
-                }
             }
         }
-        assertTrue(sawSwamp, "Expected BiomeClassifier to produce SWAMP (6) on flat warm humid lowland");
 
-        // Verify passing baseBiomeId=6 vs hardcoded 1 affects erosion inside
-        // TerrainDiffusionBiomeSource
+        // Verify humid flat lowland enters E6 [0.56, 0.95] while arid flat lowland stays below 0.55
         WorldScaleManager.setScaleForTesting(1);
         try {
             TerrainDiffusionBiomeSource bs = StandaloneBiomeBootstrap.createBiomeSource(List.of());
@@ -69,22 +61,30 @@ class PreparedDetailDataTest {
             for (int r = 0; r < H && !foundErosionDiff; r++) {
                 for (int c = 0; c < W && !foundErosionDiff; c++) {
                     int idx = r * W + c;
-                    if (prep.mcBaseBiomeIds[idx] != BiomeClassifier.SWAMP)
-                        continue;
                     int bx = nativeJ0 + c, bz = nativeI0 + r;
-                    BiomeClimateSample withSwamp = bs.sampleSurfaceBiomeAndClimate(
-                            bx, bz, prep.mcElevMeters[idx], BiomeClassifier.SWAMP, prep.mcSlope[idx],
+                    BiomeClimateSample humidSample = bs.sampleSurfaceBiomeAndClimate(
+                            bx, bz, prep.mcElevMeters[idx], prep.mcSlope[idx],
                             prep.mcTempC[idx], prep.mcPrecip[idx], true);
-                    BiomeClimateSample withPlains = bs.sampleSurfaceBiomeAndClimate(
-                            bx, bz, prep.mcElevMeters[idx], BiomeClassifier.PLAINS, prep.mcSlope[idx],
-                            prep.mcTempC[idx], prep.mcPrecip[idx], true);
-                    if (Math.abs(withSwamp.erosion() - withPlains.erosion()) > 1e-4f) {
-                        assertTrue(withSwamp.erosion() >= 0.56f && withSwamp.erosion() <= 0.95f);
+                    BiomeClimateSample aridSample = bs.sampleSurfaceBiomeAndClimate(
+                            bx, bz, prep.mcElevMeters[idx], prep.mcSlope[idx],
+                            prep.mcTempC[idx], 100.0f, true);
+                    assertTrue(aridSample.erosion() < 0.55f,
+                            "Arid warm flat lowland must not enter E6 swamp erosion band");
+                    if (humidSample.erosion() >= 0.56f && humidSample.erosion() <= 0.95f
+                            && Math.abs(humidSample.erosion() - aridSample.erosion()) > 1e-4f) {
                         foundErosionDiff = true;
                     }
                 }
             }
-            assertTrue(foundErosionDiff, "Passing baseBiomeId=SWAMP must alter erosion compared to hardcoded PLAINS");
+            assertTrue(foundErosionDiff, "Humid flat lowland must enter E6 swamp erosion compared to arid lowland");
+
+            // Verify elevation lapse-rate fallback cools high elevations when climate is absent
+            BiomeClimateSample lowlandNoClimate = bs.sampleSurfaceBiomeAndClimate(
+                    0, 0, (short) 100, 0.0f, 0.0f, 0.0f, false);
+            BiomeClimateSample alpineNoClimate = bs.sampleSurfaceBiomeAndClimate(
+                    0, 0, (short) 2500, 0.0f, 0.0f, 0.0f, false);
+            assertTrue(alpineNoClimate.temperature() < lowlandNoClimate.temperature() - 0.5f,
+                    "No-climate fallback must lapse temperature downward at alpine elevation");
         } finally {
             WorldScaleManager.setScaleForTesting(WorldScaleManager.DEFAULT_SCALE);
         }
@@ -152,8 +152,6 @@ class PreparedDetailDataTest {
                     int rIdx = lz * ref.width + lx;
                     assertEquals(ref.heightmap[lz][lx], prep.mcElevMeters[idx],
                             "scale=" + scale + " elev at " + r + "," + c);
-                    assertEquals(ref.biomeIds[lz][lx], prep.mcBaseBiomeIds[idx],
-                            "scale=" + scale + " biome at " + r + "," + c);
                     float refSlope = BiomeNeighborhood.computeLocalSlope(
                             ref.heightmap, ref.width, ref.height, lx, lz, pixelSizeM);
                     assertEquals(refSlope, prep.mcSlope[idx], 1e-5f, "scale=" + scale + " slope at " + r + "," + c);

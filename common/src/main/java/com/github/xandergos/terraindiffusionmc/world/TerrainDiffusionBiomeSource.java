@@ -1,7 +1,6 @@
 package com.github.xandergos.terraindiffusionmc.world;
 
 import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
-import com.github.xandergos.terraindiffusionmc.pipeline.BiomeClassifier;
 import com.github.xandergos.terraindiffusionmc.pipeline.BiomeNeighborhood;
 import com.github.xandergos.terraindiffusionmc.pipeline.FastNoiseLite;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
@@ -96,6 +95,14 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     private static final short ALPINE_MIN_ELEV_METERS = 2000;
     private static final short HIGHLAND_MIN_ELEV_METERS = 650;
     private static final short SWAMP_MAX_ELEV_METERS = 170;
+    private static final float SWAMP_MAX_SLOPE = 0.14f;
+    private static final float SWAMP_MIN_TEMP = -0.45f;
+    private static final float SWAMP_MIN_HUMIDITY = 0.10f;
+    private static final float SWAMP_HUMID_BOOST_THRESHOLD = 0.35f;
+    private static final float NO_CLIMATE_SEA_LEVEL_TEMP = 0.12f;
+    private static final short NO_CLIMATE_LAPSE_START_ELEV_METERS = 100;
+    private static final float NO_CLIMATE_LAPSE_SPAN_METERS = 2400.0f;
+    private static final float NO_CLIMATE_LAPSE_DROP = 0.85f;
     private static final short WINDSWEPT_MIN_ELEV_METERS = 150;
     private static final float COAST_CONTINENTALNESS = -0.15f;
     private static final float STONY_SHORE_SLOPE_THRESHOLD = 0.22f;
@@ -432,38 +439,38 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
      */
     public BiomeClimateSample sampleBiomeAndClimate(
             int blockX, int blockY, int blockZ,
-            short elevMeters, short baseBiomeId, float slope,
+            short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate,
             NeighborhoodContext neighborhood) {
         return sampleAtBlock(ensureResolved(), blockX, blockY, blockZ,
-                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate, neighborhood);
+                elevMeters, slope, tempC, precip, hasClimate, neighborhood);
     }
 
     public BiomeClimateSample sampleBiomeAndClimate(
             int blockX, int blockY, int blockZ,
-            short elevMeters, short baseBiomeId, float slope,
+            short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate) {
         return sampleBiomeAndClimate(blockX, blockY, blockZ,
-                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate, NeighborhoodContext.LEGACY_DEFAULT);
+                elevMeters, slope, tempC, precip, hasClimate, NeighborhoodContext.LEGACY_DEFAULT);
     }
 
     /** Convenience helper evaluating {@link #sampleBiomeAndClimate} at the converted surface Y. */
     public BiomeClimateSample sampleSurfaceBiomeAndClimate(
             int blockX, int blockZ,
-            short elevMeters, short baseBiomeId, float slope,
+            short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate,
             NeighborhoodContext neighborhood) {
         int surfaceY = HeightConverter.convertToMinecraftHeight(elevMeters);
         return sampleAtBlock(ensureResolved(), blockX, surfaceY, blockZ,
-                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate, neighborhood);
+                elevMeters, slope, tempC, precip, hasClimate, neighborhood);
     }
 
     public BiomeClimateSample sampleSurfaceBiomeAndClimate(
             int blockX, int blockZ,
-            short elevMeters, short baseBiomeId, float slope,
+            short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate) {
         return sampleSurfaceBiomeAndClimate(blockX, blockZ,
-                elevMeters, baseBiomeId, slope, tempC, precip, hasClimate, NeighborhoodContext.LEGACY_DEFAULT);
+                elevMeters, slope, tempC, precip, hasClimate, NeighborhoodContext.LEGACY_DEFAULT);
     }
 
     /**
@@ -499,7 +506,6 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         int localZ = Math.max(0, Math.min(data.height - 1, blockZ - blockStartZ));
 
         short elevMeters = data.heightmap[localZ][localX];
-        short baseBiomeId = data.biomeIds != null ? data.biomeIds[localZ][localX] : BiomeClassifier.PLAINS;
         float slope = computeLocalSlope(data, localX, localZ);
         boolean hasClimate = data.climate != null && data.climate.length >= 4 * data.width * data.height;
         float tempC = 0.0f;
@@ -510,20 +516,20 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             tempC = data.climate[idx];
             precip = Math.max(0.0f, data.climate[2 * plane + idx]);
         }
-        return sampleAtBlock(state, blockX, blockY, blockZ, elevMeters, baseBiomeId, slope,
+        return sampleAtBlock(state, blockX, blockY, blockZ, elevMeters, slope,
                 tempC, precip, hasClimate, NeighborhoodContext.fromHeightmap(data, localX, localZ)).biome();
     }
 
     private static BiomeClimateSample sampleAtBlock(
             ResolvedState state, int blockX, int blockY, int blockZ,
-            short elevMeters, short baseBiomeId, float slope,
+            short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate,
             NeighborhoodContext neighborhood) {
         int surfaceY = HeightConverter.convertToMinecraftHeight(elevMeters);
         BaseClimate baseClimate = resolveTemperatureAndHumidity(
-                hasClimate, tempC, precip, baseBiomeId, elevMeters, blockX, blockZ);
+                hasClimate, tempC, precip, elevMeters, blockX, blockZ);
         TerrainShape shape = computeTerrainShape(
-                blockX, blockZ, elevMeters, baseBiomeId, slope, neighborhood);
+                blockX, blockZ, elevMeters, slope, baseClimate.temperature(), baseClimate.humidity(), neighborhood);
         CaveAdjustedClimate caveClimate = applyCaveBiomeMapping(
                 blockX, blockY, blockZ, surfaceY - blockY,
                 baseClimate.humidity(), shape.continentalness(), shape.erosion());
@@ -558,7 +564,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static BaseClimate resolveTemperatureAndHumidity(
-            boolean hasClimate, float tempC, float precip, short baseBiomeId, short elevMeters,
+            boolean hasClimate, float tempC, float precip, short elevMeters,
             int blockX, int blockZ) {
         float tNoise = TEMP_JITTER_NOISE.GetNoise(blockX, blockZ);
         float hNoise = HUMIDITY_NOISE.GetNoise(blockX, blockZ);
@@ -570,41 +576,19 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             return new BaseClimate(clamp(mappedTemp, -0.98f, 0.98f), clamp(mappedHumid, -0.98f, 0.98f));
         }
 
-        // Fallback when only heightmap + coarse baseBiomeId are present (e.g., synthetic TestHeightmapSupplier).
-        BaseClimate fallback = fallbackClimateForBaseBiome(baseBiomeId, elevMeters);
+        // Fallback when climate channels are absent (e.g., synthetic TestHeightmapSupplier):
+        // lapse temperature smoothly with elevation from temperate lowland to frozen alpine peaks.
+        float lapse = clamp(
+                (elevMeters - NO_CLIMATE_LAPSE_START_ELEV_METERS) / NO_CLIMATE_LAPSE_SPAN_METERS,
+                0.0f, 1.0f);
+        float baseTemp = NO_CLIMATE_SEA_LEVEL_TEMP - NO_CLIMATE_LAPSE_DROP * lapse;
         return new BaseClimate(
-                clamp(fallback.temperature() + 0.80f * tNoise, -0.98f, 0.98f),
-                clamp(fallback.humidity() + 1.15f * hNoise, -0.98f, 0.98f));
-    }
-
-    private static BaseClimate fallbackClimateForBaseBiome(short baseBiomeId, short elevMeters) {
-        return switch (baseBiomeId) {
-            case BiomeClassifier.SNOWY_PLAINS, BiomeClassifier.SNOWY_TAIGA, BiomeClassifier.SNOWY_SLOPES,
-                    BiomeClassifier.FROZEN_PEAKS, BiomeClassifier.FROZEN_OCEAN, BiomeClassifier.SNOWY_TAIGA_SPARSE ->
-                    new BaseClimate(-0.68f, baseBiomeId == BiomeClassifier.SNOWY_PLAINS ? -0.30f : 0.25f);
-            case BiomeClassifier.TAIGA, BiomeClassifier.COLD_OCEAN, BiomeClassifier.TAIGA_SPARSE ->
-                    new BaseClimate(-0.28f, 0.25f);
-            case BiomeClassifier.GROVE ->
-                    new BaseClimate(elevMeters > 1500 ? -0.45f : 0.05f, -0.28f);
-            case BiomeClassifier.FOREST, BiomeClassifier.FOREST_SPARSE, BiomeClassifier.MEADOW ->
-                    new BaseClimate(0.06f, 0.25f);
-            case BiomeClassifier.PLAINS, BiomeClassifier.WINDSWEPT_HILLS, BiomeClassifier.STONY_PEAKS,
-                    BiomeClassifier.OCEAN ->
-                    new BaseClimate(0.12f, 0.0f);
-            case BiomeClassifier.SWAMP ->
-                    new BaseClimate(0.25f, 0.45f);
-            case BiomeClassifier.SAVANNA ->
-                    new BaseClimate(0.42f, -0.35f);
-            case BiomeClassifier.DESERT, BiomeClassifier.BADLANDS ->
-                    new BaseClimate(0.72f, -0.52f);
-            case BiomeClassifier.JUNGLE, BiomeClassifier.WARM_OCEAN ->
-                    new BaseClimate(0.70f, 0.48f);
-            default -> new BaseClimate(0.05f, 0.0f);
-        };
+                clamp(baseTemp + 0.80f * tNoise, -0.98f, 0.98f),
+                clamp(1.15f * hNoise, -0.98f, 0.98f));
     }
 
     private static TerrainShape computeTerrainShape(
-            int blockX, int blockZ, short elevMeters, short baseBiomeId, float slope,
+            int blockX, int blockZ, short elevMeters, float slope, float temperature, float humidity,
             NeighborhoodContext neighborhood) {
         float cNoise = CONTINENT_NOISE.GetNoise(blockX, blockZ);
         float eNoise = EROSION_NOISE.GetNoise(blockX, blockZ);
@@ -613,7 +597,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         boolean mushroomIsland = isMushroomIsland(
                 elevMeters, cNoise, neighborhood.macroOceanIsolated(), neighborhood.dryBiomeCell());
         float continentalness = computeContinentalness(elevMeters, cNoise, neighborhood.nearOcean(), mushroomIsland);
-        float erosion = computeErosion(elevMeters, slope, baseBiomeId, eNoise, neighborhood.nearOcean(), mushroomIsland);
+        float erosion = computeErosion(
+                elevMeters, slope, temperature, humidity, eNoise, neighborhood.nearOcean(), mushroomIsland);
         float weirdness = clamp(wNoise * WEIRDNESS_SCALE, -WEIRDNESS_LIMIT, WEIRDNESS_LIMIT);
 
         // Rivers only occur where terrain is submerged below sea level AND enclosed by nearby land.
@@ -709,7 +694,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static float computeErosion(
-            short elevMeters, float slope, short baseBiomeId, float eNoise,
+            short elevMeters, float slope, float temperature, float humidity, float eNoise,
             boolean nearOcean, boolean mushroomIsland) {
         if (elevMeters < 0) {
             return clamp(0.10f + 0.75f * eNoise, -0.80f, 0.80f);
@@ -724,14 +709,26 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         if (elevMeters > HIGHLAND_MIN_ELEV_METERS || slope > 0.28f) {
             return clamp(-0.22f + 0.85f * eNoise, -0.75f, 0.56f); // plateaus / hills / meadows
         }
-        if (baseBiomeId == BiomeClassifier.SWAMP || (elevMeters < SWAMP_MAX_ELEV_METERS && slope < 0.14f && eNoise > 0.14f)) {
+        if (isSwampLowland(elevMeters, slope, temperature, humidity, eNoise)) {
             return clamp(0.68f + 0.35f * eNoise, 0.56f, 0.95f); // swamp / mangrove_swamp
         }
         if (elevMeters >= WINDSWEPT_MIN_ELEV_METERS && eNoise >= 0.08f && eNoise <= 0.22f) {
             return 0.50f; // erosion 5 ([0.45, 0.55]) band for windswept_savanna / windswept_gravelly_hills
         }
-        // Lowland/midland: span flat (0.05..0.45), windswept (0.45..0.55), hills (-0.375..0.05), eroded (0.55..0.85)
-        return clamp(0.18f + 1.35f * eNoise, -0.48f, 0.85f);
+        // Lowland/midland: span flat (0.05..0.45), windswept (0.45..0.55), hills (-0.375..0.05), eroded (0.55..0.85).
+        // Vanilla selects swamp/mangrove_swamp in E6 ([0.55, 1.0]) regardless of humidity, so cap arid
+        // non-freezing lowlands just below 0.55 to keep swamps grounded in humid regions.
+        float maxLowlandErosion = (temperature >= SWAMP_MIN_TEMP && humidity < SWAMP_MIN_HUMIDITY) ? 0.54f : 0.85f;
+        return clamp(0.18f + 1.35f * eNoise, -0.48f, maxLowlandErosion);
+    }
+
+    private static boolean isSwampLowland(
+            short elevMeters, float slope, float temperature, float humidity, float eNoise) {
+        if (elevMeters >= SWAMP_MAX_ELEV_METERS || slope >= SWAMP_MAX_SLOPE
+                || temperature < SWAMP_MIN_TEMP || humidity < SWAMP_MIN_HUMIDITY) {
+            return false;
+        }
+        return humidity >= SWAMP_HUMID_BOOST_THRESHOLD || eNoise > 0.14f;
     }
 
     private static Holder<Biome> selectExtraCustomBiome(
@@ -934,7 +931,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 Boolean.TRUE.equals(evaluateMacroOceanIsolation(bx, bz)));
         tryMatchVerticalColumn(best, ys, bx, bz, dx, dz, predicate,
                 y -> sampleAtBlock(state, snappedX, snapToQuartBlock(y), snappedZ,
-                        sample.elevMeters(), BiomeClassifier.PLAINS, 0.0f,
+                        sample.elevMeters(), 0.0f,
                         sample.tempC(), sample.precip(), true, context).biome());
     }
 

@@ -70,7 +70,6 @@ class BiomeNeighborhoodTest {
         int pad = BiomeNeighborhood.BIOME_ELEV_PAD;
         int paddedWidth = width + 2 * pad;
         short[][] heightmap = new short[height][width];
-        short[][] biomeIds = new short[height][width];
         short[] padded = new short[(height + 2 * pad) * paddedWidth];
         for (int z = -pad; z < height + pad; z++) {
             for (int x = -pad; x < width + pad; x++) {
@@ -84,7 +83,7 @@ class BiomeNeighborhoodTest {
         }
 
         LocalTerrainProvider.HeightmapData data = new LocalTerrainProvider.HeightmapData(
-                heightmap, biomeIds, width, height, null, padded, pad);
+                heightmap, width, height, null, padded, pad);
         for (int z = 0; z < height; z++) {
             for (int x = 0; x < width; x++) {
                 short elevation = heightmap[z][x];
@@ -124,12 +123,12 @@ class BiomeNeighborhoodTest {
         }
         elevations[3][3] = -10;
         LocalTerrainProvider.HeightmapData data = new LocalTerrainProvider.HeightmapData(
-                elevations, new short[4][4], 4, 4);
+                elevations, 4, 4);
 
         assertFalse(data.isBiomeCellDry(0, 0));
         elevations[3][3] = 10;
         LocalTerrainProvider.HeightmapData dryData = new LocalTerrainProvider.HeightmapData(
-                elevations, new short[4][4], 4, 4);
+                elevations, 4, 4);
         assertTrue(dryData.isBiomeCellDry(0, 0));
     }
 

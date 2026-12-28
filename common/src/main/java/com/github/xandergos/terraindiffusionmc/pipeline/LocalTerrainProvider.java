@@ -67,7 +67,7 @@ public final class LocalTerrainProvider {
     // =========================================================================
 
     /**
-     * Tile heightmap and biome data produced for worldgen or synthetic test
+     * Tile heightmap and climate data produced for worldgen or synthetic test
      * suppliers.
      *
      * <p>
@@ -78,7 +78,6 @@ public final class LocalTerrainProvider {
         // The core object of this class. Stores a 2D grid of elevation values in
         // signed-sqrt form. Consumed mainly by Minecraft-facing and visualization code.
         public final short[][] heightmap;
-        public final short[][] biomeIds;
         // The width and height of `heightmap`.
         public final int width;
         public final int height;
@@ -98,23 +97,22 @@ public final class LocalTerrainProvider {
         private final boolean[] riverEnclosed;
         private final boolean[] dryBiomeCells;
 
-        public HeightmapData(short[][] heightmap, short[][] biomeIds, int width, int height) {
-            this(heightmap, biomeIds, width, height, null, null, 0, null);
+        public HeightmapData(short[][] heightmap, int width, int height) {
+            this(heightmap, width, height, null, null, 0, null);
         }
 
-        public HeightmapData(short[][] heightmap, short[][] biomeIds, int width, int height, float[] climate) {
-            this(heightmap, biomeIds, width, height, climate, null, 0, null);
+        public HeightmapData(short[][] heightmap, int width, int height, float[] climate) {
+            this(heightmap, width, height, climate, null, 0, null);
         }
 
-        public HeightmapData(short[][] heightmap, short[][] biomeIds, int width, int height,
+        public HeightmapData(short[][] heightmap, int width, int height,
                 float[] climate, short[] elevPadded, int elevPad) {
-            this(heightmap, biomeIds, width, height, climate, elevPadded, elevPad, null);
+            this(heightmap, width, height, climate, elevPadded, elevPad, null);
         }
 
-        public HeightmapData(short[][] heightmap, short[][] biomeIds, int width, int height,
+        public HeightmapData(short[][] heightmap, int width, int height,
                 float[] climate, short[] elevPadded, int elevPad, boolean[] macroOceanIsolated) {
             this.heightmap = heightmap;
-            this.biomeIds = biomeIds;
             this.width = width;
             this.height = height;
             this.climate = climate;
@@ -206,7 +204,6 @@ public final class LocalTerrainProvider {
         public final float[] rawClimate; // 5 * H * W or null
         public final boolean hasMcInputs;
         public final short[] mcElevMeters;
-        public final short[] mcBaseBiomeIds;
         public final float[] mcSlope;
         public final float[] mcTempC;
         public final float[] mcPrecip;
@@ -215,14 +212,14 @@ public final class LocalTerrainProvider {
         public final boolean[] mcMacroOceanIsolated;
 
         public PreparedDetailData(float[] rawElev, float[] rawClimate, boolean hasMcInputs,
-                short[] mcElevMeters, short[] mcBaseBiomeIds, float[] mcSlope,
+                short[] mcElevMeters, float[] mcSlope,
                 float[] mcTempC, float[] mcPrecip) {
-            this(rawElev, rawClimate, hasMcInputs, mcElevMeters, mcBaseBiomeIds, mcSlope, mcTempC, mcPrecip,
+            this(rawElev, rawClimate, hasMcInputs, mcElevMeters, mcSlope, mcTempC, mcPrecip,
                     null, null, null);
         }
 
         public PreparedDetailData(float[] rawElev, float[] rawClimate, boolean hasMcInputs,
-                short[] mcElevMeters, short[] mcBaseBiomeIds, float[] mcSlope,
+                short[] mcElevMeters, float[] mcSlope,
                 float[] mcTempC, float[] mcPrecip,
                 boolean[] mcNearOcean, boolean[] mcRiverEnclosed,
                 boolean[] mcMacroOceanIsolated) {
@@ -230,7 +227,6 @@ public final class LocalTerrainProvider {
             this.rawClimate = rawClimate;
             this.hasMcInputs = hasMcInputs;
             this.mcElevMeters = mcElevMeters;
-            this.mcBaseBiomeIds = mcBaseBiomeIds;
             this.mcSlope = mcSlope;
             this.mcTempC = mcTempC;
             this.mcPrecip = mcPrecip;
@@ -861,12 +857,10 @@ public final class LocalTerrainProvider {
         int pad = BIOME_ELEV_PAD;
 
         float[] elevBiomePaddedFlat = pipeline.get(i1 - pad, j1 - pad, i2 + pad, j2 + pad, false)[0];
-        float[] elevPadded = TerrainTilePreparer.cropFlatFromFlat(
-                elevBiomePaddedFlat, width + 2 * pad, pad - 1, pad - 1, height + 2, width + 2);
         float[][] out = pipeline.get(i1, j1, i2, j2, true);
         MacroOceanIsolationSnapshot isolationSnapshot = captureMacroOceanIsolationSnapshot(i1, j1, i2, j2, 1);
         return TerrainTilePreparer.prepare1x(
-                i1, j1, height, width, out[0], elevPadded, out[1],
+                i1, j1, height, width, out[0], out[1],
                 TerrainTilePreparer.toFloorShorts(elevBiomePaddedFlat), pad, true, isolationSnapshot);
     }
 
