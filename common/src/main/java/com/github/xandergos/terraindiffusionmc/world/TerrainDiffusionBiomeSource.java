@@ -72,14 +72,34 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                     RegistryOps.retrieveGetter(Registries.NOISE_SETTINGS))
             .apply(instance, instance.stable(TerrainDiffusionBiomeSource::new)));
 
-    private static final FastNoiseLite TEMP_JITTER_NOISE = makeFnl(10101, 1f / 260f, 3);
-    private static final FastNoiseLite HUMIDITY_NOISE = makeFnl(20202, 1f / 220f, 3);
-    private static final FastNoiseLite CONTINENT_NOISE = makeFnl(30303, 1f / 320f, 3);
-    private static final FastNoiseLite EROSION_NOISE = makeFnl(40404, 1f / 240f, 3);
-    private static final FastNoiseLite WEIRDNESS_NOISE = makeFnl(50505, 1f / 300f, 3);
+    // Climate noise profiles matching vanilla 1.21.1 NoiseData + NoiseRouterData effective
+    // block-space base frequencies: xz_scale (0.25) * 2^firstOctave = 2^(firstOctave - 2).
+    // - scale == 1: vanilla Normal preset (temp -10 -> 1/4096, veg -8 -> 1/1024,
+    //   cont -9 -> 1/2048, erosion -9 -> 1/2048, ridge/weirdness -7 -> 1/512).
+    // - scale >= 2: vanilla Large Biomes preset (firstOctave shifted by -2, i.e. 4x wavelength
+    //   for temp/veg/cont/erosion).
+    // Note (mod-specific deviations from vanilla at scale >= 2):
+    // - Vanilla does NOT scale RIDGE in Large Biomes, but keeping weirdness at 1/512 produces
+    //   narrow highland PV rings in upsampled worlds; we scale weirdness 2x to 1/1024 at scale >= 2.
+    // - Vanilla has no extra custom-biome selector noises; customRegion/customPick are scaled
+    //   4x at scale >= 2 so datapack biomes added outside multi_noise do not fragment into micro-patches.
+    private static final ClimateNoiseProfile NORMAL_NOISE_PROFILE = new ClimateNoiseProfile(
+            makeFnl(10101, 1f / 4096f, 3),
+            makeFnl(20202, 1f / 1024f, 2),
+            makeFnl(30303, 1f / 2048f, 3),
+            makeFnl(40404, 1f / 2048f, 3),
+            makeFnl(50505, 1f / 512f, 3),
+            makeFnl(70707, 1f / 1024f, 3),
+            makeFnl(80808, 1f / 512f, 2));
+    private static final ClimateNoiseProfile LARGE_BIOMES_NOISE_PROFILE = new ClimateNoiseProfile(
+            makeFnl(10101, 1f / 16384f, 3),
+            makeFnl(20202, 1f / 4096f, 2),
+            makeFnl(30303, 1f / 8192f, 3),
+            makeFnl(40404, 1f / 8192f, 3),
+            makeFnl(50505, 1f / 1024f, 3),
+            makeFnl(70707, 1f / 4096f, 3),
+            makeFnl(80808, 1f / 2048f, 2));
     private static final FastNoiseLite CAVE_NOISE = makeFnl(60606, 1f / 180f, 2);
-    private static final FastNoiseLite CUSTOM_REGION_NOISE = makeFnl(70707, 1f / 320f, 3);
-    private static final FastNoiseLite CUSTOM_PICK_NOISE = makeFnl(80808, 1f / 190f, 2);
 
     private static final float VALLEY_MIN_ABS_WEIRDNESS = 0.065f;
 
@@ -158,6 +178,16 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             List<CustomBiomeEntry> extraCustomBiomes,
             Holder<Biome> fallbackBiome,
             SurfaceRules.RuleSource overworldSurfaceRule) {
+    }
+
+    private record ClimateNoiseProfile(
+            FastNoiseLite tempJitter,
+            FastNoiseLite humidity,
+            FastNoiseLite continent,
+            FastNoiseLite erosion,
+            FastNoiseLite weirdness,
+            FastNoiseLite customRegion,
+            FastNoiseLite customPick) {
     }
 
     private record BaseClimate(float temperature, float humidity) {
@@ -500,16 +530,21 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 tempC, precip, hasClimate, data.isNearOcean(localX, localZ)).biome();
     }
 
+    private static ClimateNoiseProfile activeNoiseProfile() {
+        return WorldScaleManager.getCurrentScale() <= 1 ? NORMAL_NOISE_PROFILE : LARGE_BIOMES_NOISE_PROFILE;
+    }
+
     private static BiomeClimateSample sampleAtBlock(
             ResolvedState state, int blockX, int blockY, int blockZ,
             short elevMeters, float slope,
             float tempC, float precip, boolean hasClimate,
             boolean nearOcean) {
+        ClimateNoiseProfile noise = activeNoiseProfile();
         int surfaceY = HeightConverter.convertToMinecraftHeight(elevMeters);
         BaseClimate baseClimate = resolveTemperatureAndHumidity(
-                hasClimate, tempC, precip, elevMeters, blockX, blockZ);
+                noise, hasClimate, tempC, precip, elevMeters, blockX, blockZ);
         TerrainShape shape = computeTerrainShape(
-                blockX, blockZ, elevMeters, slope, baseClimate.temperature(), baseClimate.humidity(), nearOcean);
+                noise, blockX, blockZ, elevMeters, slope, baseClimate.temperature(), baseClimate.humidity(), nearOcean);
         CaveAdjustedClimate caveClimate = applyCaveBiomeMapping(
                 blockX, blockY, blockZ, surfaceY - blockY,
                 baseClimate.humidity(), shape.continentalness(), shape.erosion());
@@ -523,7 +558,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         Climate.TargetPoint target = Climate.target(
                 clampedTemp, clampedHumid, clampedCont, clampedErosion, clampedDepth, shape.weirdness());
         Holder<Biome> resolved = selectBiome(
-                state, target, clampedDepth, baseClimate.temperature(), caveClimate.humidity(),
+                state, noise, target, clampedDepth, baseClimate.temperature(), caveClimate.humidity(),
                 elevMeters, slope, nearOcean, blockX, blockZ);
         ResourceLocation biomeId = resolved != null
                 ? resolved.unwrapKey().map(ResourceKey::location).orElse(ResourceLocation.withDefaultNamespace("plains"))
@@ -544,10 +579,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static BaseClimate resolveTemperatureAndHumidity(
-            boolean hasClimate, float tempC, float precip, short elevMeters,
+            ClimateNoiseProfile noise, boolean hasClimate, float tempC, float precip, short elevMeters,
             int blockX, int blockZ) {
-        float tNoise = TEMP_JITTER_NOISE.GetNoise(blockX, blockZ);
-        float hNoise = HUMIDITY_NOISE.GetNoise(blockX, blockZ);
+        float tNoise = noise.tempJitter().GetNoise(blockX, blockZ);
+        float hNoise = noise.humidity().GetNoise(blockX, blockZ);
 
         if (hasClimate) {
             // Map tempC (-10..30) -> [-0.95..0.95] and precip (50..2200) -> [-0.85..0.85]
@@ -568,11 +603,11 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static TerrainShape computeTerrainShape(
-            int blockX, int blockZ, short elevMeters, float slope, float temperature, float humidity,
-            boolean nearOcean) {
-        float cNoise = CONTINENT_NOISE.GetNoise(blockX, blockZ);
-        float eNoise = EROSION_NOISE.GetNoise(blockX, blockZ);
-        float wNoise = WEIRDNESS_NOISE.GetNoise(blockX, blockZ);
+            ClimateNoiseProfile noise, int blockX, int blockZ, short elevMeters, float slope,
+            float temperature, float humidity, boolean nearOcean) {
+        float cNoise = noise.continent().GetNoise(blockX, blockZ);
+        float eNoise = noise.erosion().GetNoise(blockX, blockZ);
+        float wNoise = noise.weirdness().GetNoise(blockX, blockZ);
 
         float continentalness = computeContinentalness(elevMeters, cNoise, nearOcean);
         float erosion = computeErosion(elevMeters, slope, temperature, humidity, eNoise, nearOcean);
@@ -605,14 +640,14 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static Holder<Biome> selectBiome(
-            ResolvedState state, Climate.TargetPoint target, float clampedDepth,
+            ResolvedState state, ClimateNoiseProfile noise, Climate.TargetPoint target, float clampedDepth,
             float temperature, float humidity, short elevMeters, float slope,
             boolean nearOcean, int blockX, int blockZ) {
         Holder<Biome> matched = null;
         if (clampedDepth < 0.1f && !state.extraCustomBiomes().isEmpty()
-                && CUSTOM_REGION_NOISE.GetNoise(blockX, blockZ) > CUSTOM_REGION_NOISE_THRESHOLD) {
+                && noise.customRegion().GetNoise(blockX, blockZ) > CUSTOM_REGION_NOISE_THRESHOLD) {
             matched = selectExtraCustomBiome(
-                    state.extraCustomBiomes(), temperature, humidity, elevMeters, slope,
+                    state.extraCustomBiomes(), noise, temperature, humidity, elevMeters, slope,
                     nearOcean, blockX, blockZ);
         }
         if (matched == null) {
@@ -682,6 +717,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
 
     private static Holder<Biome> selectExtraCustomBiome(
             List<CustomBiomeEntry> customBiomes,
+            ClimateNoiseProfile noise,
             float targetTemp, float targetHumid, short elevMeters, float slope,
             boolean nearOcean, int blockX, int blockZ) {
         boolean isOcean = elevMeters < 0;
@@ -719,7 +755,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         if (candidates.size() == 1) {
             return candidates.getFirst().holder();
         }
-        float pick = CUSTOM_PICK_NOISE.GetNoise(blockX, blockZ);
+        float pick = noise.customPick().GetNoise(blockX, blockZ);
         int idx = Math.floorMod((int) Math.floor((pick + 0.6f) * candidates.size() / 1.2f), candidates.size());
         return candidates.get(idx).holder();
     }

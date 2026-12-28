@@ -212,4 +212,60 @@ class PreparedDetailDataTest {
             }
         }
     }
+
+    @Test
+    void climateNoiseUsesVanillaNormalAtScale1AndLargeBiomesAtScale2Plus() {
+        TerrainDiffusionBiomeSource bs = StandaloneBiomeBootstrap.createBiomeSource(List.of());
+        int[][] probes = { { 1200, -700 }, { -2300, 1500 }, { 4096, 3072 }, { -950, -1850 } };
+        short elev = 320;
+        float slope = 0.05f;
+        float tempC = 14.0f;
+        float precip = 1000.0f;
+
+        try {
+            for (int[] probe : probes) {
+                int x = probe[0];
+                int z = probe[1];
+
+                WorldScaleManager.setScaleForTesting(1);
+                BiomeClimateSample scale1AtP = bs.sampleBiomeAndClimate(
+                        x, 80, z, elev, slope, tempC, precip, true);
+
+                WorldScaleManager.setScaleForTesting(2);
+                BiomeClimateSample scale2AtP = bs.sampleBiomeAndClimate(
+                        x, 80, z, elev, slope, tempC, precip, true);
+                BiomeClimateSample scale2At2P = bs.sampleBiomeAndClimate(
+                        2 * x, 80, 2 * z, elev, slope, tempC, precip, true);
+                BiomeClimateSample scale2At4P = bs.sampleBiomeAndClimate(
+                        4 * x, 80, 4 * z, elev, slope, tempC, precip, true);
+
+                WorldScaleManager.setScaleForTesting(4);
+                BiomeClimateSample scale4AtP = bs.sampleBiomeAndClimate(
+                        x, 80, z, elev, slope, tempC, precip, true);
+
+                // Large Biomes shifts firstOctave by -2 (4x wavelength) for temp/humid/cont/erosion
+                assertEquals(scale1AtP.temperature(), scale2At4P.temperature(), 1e-5f,
+                        "temperature at scale=2 (4x,4z) should match scale=1 (x,z)");
+                assertEquals(scale1AtP.humidity(), scale2At4P.humidity(), 1e-5f,
+                        "humidity at scale=2 (4x,4z) should match scale=1 (x,z)");
+                assertEquals(scale1AtP.continentalness(), scale2At4P.continentalness(), 1e-5f,
+                        "continentalness at scale=2 (4x,4z) should match scale=1 (x,z)");
+                assertEquals(scale1AtP.erosion(), scale2At4P.erosion(), 1e-5f,
+                        "erosion at scale=2 (4x,4z) should match scale=1 (x,z)");
+
+                // Weirdness scales 2x (1/512 -> 1/1024) at scale >= 2
+                assertEquals(scale1AtP.weirdness(), scale2At2P.weirdness(), 1e-5f,
+                        "weirdness at scale=2 (2x,2z) should match scale=1 (x,z)");
+
+                // All scales >= 2 share the Large Biomes profile
+                assertEquals(scale2AtP.temperature(), scale4AtP.temperature(), 1e-6f);
+                assertEquals(scale2AtP.humidity(), scale4AtP.humidity(), 1e-6f);
+                assertEquals(scale2AtP.continentalness(), scale4AtP.continentalness(), 1e-6f);
+                assertEquals(scale2AtP.erosion(), scale4AtP.erosion(), 1e-6f);
+                assertEquals(scale2AtP.weirdness(), scale4AtP.weirdness(), 1e-6f);
+            }
+        } finally {
+            WorldScaleManager.setScaleForTesting(WorldScaleManager.DEFAULT_SCALE);
+        }
+    }
 }
