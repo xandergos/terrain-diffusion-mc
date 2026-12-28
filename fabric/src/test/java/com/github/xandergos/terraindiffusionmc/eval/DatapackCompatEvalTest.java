@@ -509,7 +509,7 @@ public class DatapackCompatEvalTest {
             BiomeSource source = generator.getBiomeSource();
 
             // Prime only the spawn tile (0, 0) into LocalTerrainProvider.CACHE
-            source.getNoiseBiome(0, 16, 0, Climate.empty());
+            Holder<Biome> spawnBiome = source.getNoiseBiome(0, 16, 0, Climate.empty());
             assertEquals(1, highResFetches.get());
             highResFetches.set(0);
 
@@ -545,10 +545,10 @@ public class DatapackCompatEvalTest {
                     "Stronghold ring placement must not trigger uncached coarse ONNX inference");
 
             // 2. Cached spawn tile is still queried cleanly with 0 fetches
-            var foundPlains = source.findBiomeHorizontal(
-                    0, 80, 0, 112, 1, h -> h.is(Biomes.PLAINS), RandomSource.create(42L), false,
+            var foundSpawnBiome = source.findBiomeHorizontal(
+                    0, 80, 0, 112, 1, h -> h.equals(spawnBiome), RandomSource.create(42L), false,
                     Climate.empty());
-            assertNotNull(foundPlains, "Already-cached spawn tile should satisfy horizontal locate");
+            assertNotNull(foundSpawnBiome, "Already-cached spawn tile should satisfy horizontal locate");
             assertEquals(0, highResFetches.get());
 
             // 3. /locate biome uses a nonblocking coarse fallback when tiles aren't cached.
@@ -2291,8 +2291,9 @@ public class DatapackCompatEvalTest {
             LocalTerrainProvider.setTestHeightmapSupplier((i1, j1, i2,
                     j2) -> syntheticTerrainTile(i1 + 1777, j1 - 1333, i2 + 1777, j2 - 1333));
             Set<ResourceLocation> seed2Biomes = new HashSet<>();
-            for (int gx = -2048; gx < 2048; gx += 16) {
-                for (int gz = -2048; gz < 2048; gz += 16) {
+            // Span 16384x16384 blocks (1 full Large Biomes climate wavelength at default scale=2)
+            for (int gx = -8192; gx < 8192; gx += 64) {
+                for (int gz = -8192; gz < 8192; gz += 64) {
                     for (int y : new int[] { -32, 64, 140, 260 }) {
                         Holder<Biome> b = biomeSource.getNoiseBiome(
                                 QuartPos.fromBlock(gx), QuartPos.fromBlock(y),
