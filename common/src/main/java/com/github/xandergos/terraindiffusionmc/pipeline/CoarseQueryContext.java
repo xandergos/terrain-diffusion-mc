@@ -50,14 +50,20 @@ public final class CoarseQueryContext implements AutoCloseable {
         this.maxChecks = Math.max(0, maxChecks);
     }
 
-    /** Enters a bounded coarse-only scope for structure location on the current thread. */
+    /**
+     * Enters a bounded coarse-only scope for structure location on the current
+     * thread.
+     */
     public static CoarseQueryContext enterStructureLocate() {
         return enterStructureLocate(
                 DEFAULT_STRUCTURE_LOCATE_MAX_COARSE_TILES,
                 DEFAULT_STRUCTURE_LOCATE_MAX_CHECKS);
     }
 
-    /** Enters a structure-location scope with explicit coarse-tile and candidate-check budgets. */
+    /**
+     * Enters a structure-location scope with explicit coarse-tile and
+     * candidate-check budgets.
+     */
     public static CoarseQueryContext enterStructureLocate(int maxCoarseTiles, int maxChecks) {
         CoarseQueryContext prev = ACTIVE.get();
         CoarseQueryContext ctx = new CoarseQueryContext(Mode.STRUCTURE_LOCATE, prev, maxCoarseTiles, maxChecks);
@@ -65,7 +71,9 @@ public final class CoarseQueryContext implements AutoCloseable {
         return ctx;
     }
 
-    /** Enters a bounded coarse-only scope for explorer-map biome preview rendering. */
+    /**
+     * Enters a bounded coarse-only scope for explorer-map biome preview rendering.
+     */
     public static CoarseQueryContext enterBiomePreview() {
         return enterBiomePreview(DEFAULT_BIOME_PREVIEW_MAX_COARSE_TILES);
     }
@@ -83,18 +91,25 @@ public final class CoarseQueryContext implements AutoCloseable {
         return ACTIVE.get();
     }
 
-    /** Returns true if any coarse-only query scope is active on the current thread. */
+    /**
+     * Returns true if any coarse-only query scope is active on the current thread.
+     */
     public static boolean isActive() {
         return ACTIVE.get() != null;
     }
 
-    /** Returns true if a structure-location scope is active on the current thread. */
+    /**
+     * Returns true if a structure-location scope is active on the current thread.
+     */
     public static boolean isStructureLocateActive() {
         CoarseQueryContext ctx = ACTIVE.get();
         return ctx != null && ctx.mode == Mode.STRUCTURE_LOCATE;
     }
 
-    /** Returns true if an active scope exists and has exhausted its budget or been cancelled. */
+    /**
+     * Returns true if an active scope exists and has exhausted its budget or been
+     * cancelled.
+     */
     public static boolean isCurrentExhausted() {
         CoarseQueryContext ctx = ACTIVE.get();
         return ctx != null && ctx.isExhausted();
@@ -161,6 +176,11 @@ public final class CoarseQueryContext implements AutoCloseable {
 
         int[] coarseCoords = LocalTerrainProvider.blockToCoarseCoords(blockX, blockZ);
         int coarseStride = WorldPipeline.coarseTileStride();
+
+        // coarseTileKey stores a **budgeting key**, in that two coarse pixel requests
+        // inside the same coarseStride x coarseStride window will receive the same key
+        // and not count as a new request for coarse pixel request accounting purposes
+        // (because they were ostensibly generated in the same 64 x 64 initial request).
         long coarseTileKey = BiomeNeighborhood.coarseCellKey(
                 Math.floorDiv(coarseCoords[0], coarseStride),
                 Math.floorDiv(coarseCoords[1], coarseStride));

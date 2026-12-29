@@ -48,8 +48,10 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * {@link BiomeSource} backed by Terrain Diffusion heightmaps and climate outputs, mapping terrain
- * features into Minecraft's 6D multi-noise climate space so vanilla and datapack biomes both work.
+ * {@link BiomeSource} backed by Terrain Diffusion heightmaps and climate
+ * outputs, mapping terrain
+ * features into Minecraft's 6D multi-noise climate space so vanilla and
+ * datapack biomes both work.
  */
 public class TerrainDiffusionBiomeSource extends BiomeSource {
 
@@ -73,17 +75,24 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                     RegistryOps.retrieveGetter(Registries.NOISE_SETTINGS))
             .apply(instance, instance.stable(TerrainDiffusionBiomeSource::new)));
 
-    // Climate noise profiles matching vanilla 1.21.1 NoiseData + NoiseRouterData effective
-    // block-space base frequencies: xz_scale (0.25) * 2^firstOctave = 2^(firstOctave - 2).
+    // Climate noise profiles matching vanilla 1.21.1 NoiseData + NoiseRouterData
+    // effective
+    // block-space base frequencies: xz_scale (0.25) * 2^firstOctave =
+    // 2^(firstOctave - 2).
     // - scale == 1: vanilla Normal preset (temp -10 -> 1/4096, veg -8 -> 1/1024,
-    //   cont -9 -> 1/2048, erosion -9 -> 1/2048, ridge/weirdness -7 -> 1/512).
-    // - scale >= 2: vanilla Large Biomes preset (firstOctave shifted by -2, i.e. 4x wavelength
-    //   for temp/veg/cont/erosion).
+    // cont -9 -> 1/2048, erosion -9 -> 1/2048, ridge/weirdness -7 -> 1/512).
+    // - scale >= 2: vanilla Large Biomes preset (firstOctave shifted by -2, i.e. 4x
+    // wavelength
+    // for temp/veg/cont/erosion).
     // Note (mod-specific deviations from vanilla at scale >= 2):
-    // - Vanilla does NOT scale RIDGE in Large Biomes, but keeping weirdness at 1/512 produces
-    //   narrow highland PV rings in upsampled worlds; we scale weirdness 2x to 1/1024 at scale >= 2.
-    // - Vanilla has no extra custom-biome selector noises; customRegion/customPick are scaled
-    //   4x at scale >= 2 so datapack biomes added outside multi_noise do not fragment into micro-patches.
+    // - Vanilla does NOT scale RIDGE in Large Biomes, but keeping weirdness at
+    // 1/512 produces
+    // narrow highland PV rings in upsampled worlds; we scale weirdness 2x to 1/1024
+    // at scale >= 2.
+    // - Vanilla has no extra custom-biome selector noises; customRegion/customPick
+    // are scaled
+    // 4x at scale >= 2 so datapack biomes added outside multi_noise do not fragment
+    // into micro-patches.
     private static final ClimateNoiseProfile NORMAL_NOISE_PROFILE = new ClimateNoiseProfile(
             makeFnl(10101, 1f / 4096f, 3),
             makeFnl(20202, 1f / 1024f, 2),
@@ -143,8 +152,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     // =========================================================================
 
     /**
-     * Result of evaluating Terrain Diffusion inputs through {@link TerrainDiffusionBiomeSource}
-     * at a single block position, including intermediate Minecraft multi-noise climate coordinates.
+     * Result of evaluating Terrain Diffusion inputs through
+     * {@link TerrainDiffusionBiomeSource}
+     * at a single block position, including intermediate Minecraft multi-noise
+     * climate coordinates.
      */
     public record BiomeClimateSample(
             Holder<Biome> biome,
@@ -343,7 +354,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
 
     /**
      * Updates this biome source's explicit {@code multi_noise} parameter override.
-     * Expected to run during server startup (at the head of {@code MinecraftServer.createLevels})
+     * Expected to run during server startup (at the head of
+     * {@code MinecraftServer.createLevels})
      * before worldgen worker threads begin querying {@link #getNoiseBiome}.
      */
     public void setDatapackMultiNoiseOverride(Climate.ParameterList<Holder<Biome>> override) {
@@ -356,8 +368,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
 
     /**
      * Reads explicit multi_noise biome parameter lists from a datapack's
-     * {@code dimension/overworld.json} (or {@code worldgen/world_preset/normal.json})
-     * and applies them to {@link TerrainDiffusionBiomeSource} instances inside {@code registries}.
+     * {@code dimension/overworld.json} (or
+     * {@code worldgen/world_preset/normal.json})
+     * and applies them to {@link TerrainDiffusionBiomeSource} instances inside
+     * {@code registries}.
      */
     public static boolean applyDatapackMultiNoiseOverride(
             ResourceManager resourceManager,
@@ -366,8 +380,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     /**
-     * Reads explicit multi_noise biome parameter lists from a datapack and applies them to
-     * {@code registries} (and optionally a directly constructed {@code target} source).
+     * Reads explicit multi_noise biome parameter lists from a datapack and applies
+     * them to
+     * {@code registries} (and optionally a directly constructed {@code target}
+     * source).
      */
     public static boolean applyDatapackMultiNoiseOverride(
             ResourceManager resourceManager,
@@ -489,8 +505,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             return override;
         }
         if (parameterListLookup != null) {
-            Optional<Holder.Reference<MultiNoiseBiomeSourceParameterList>> holder =
-                    parameterListLookup.get(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
+            Optional<Holder.Reference<MultiNoiseBiomeSourceParameterList>> holder = parameterListLookup
+                    .get(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
             if (holder.isPresent()) {
                 return holder.get().value().parameters();
             }
@@ -511,10 +527,14 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     private static float mapMcTempToMultiNoise(float mcTemp) {
-        if (mcTemp < 0.05f) return -0.72f;
-        if (mcTemp < 0.35f) return -0.30f;
-        if (mcTemp < 0.75f) return 0.02f;
-        if (mcTemp < 1.15f) return 0.38f;
+        if (mcTemp < 0.05f)
+            return -0.72f;
+        if (mcTemp < 0.35f)
+            return -0.30f;
+        if (mcTemp < 0.75f)
+            return 0.02f;
+        if (mcTemp < 1.15f)
+            return 0.38f;
         return 0.76f;
     }
 
@@ -523,8 +543,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     // =========================================================================
 
     /**
-     * Evaluates the biome and intermediate 6D Minecraft multi-noise climate coordinates
-     * at the given block position and terrain inputs using the exact worldgen logic.
+     * Evaluates the biome and intermediate 6D Minecraft multi-noise climate
+     * coordinates
+     * at the given block position and terrain inputs using the exact worldgen
+     * logic.
      */
     public BiomeClimateSample sampleBiomeAndClimate(
             int blockX, int blockY, int blockZ,
@@ -543,7 +565,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 elevMeters, slope, tempC, precip, hasClimate, false);
     }
 
-    /** Convenience helper evaluating {@link #sampleBiomeAndClimate} at the converted surface Y. */
+    /**
+     * Convenience helper evaluating {@link #sampleBiomeAndClimate} at the converted
+     * surface Y.
+     */
     public BiomeClimateSample sampleSurfaceBiomeAndClimate(
             int blockX, int blockZ,
             short elevMeters, float slope,
@@ -563,10 +588,12 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     /**
-     * Computes local slope magnitude on an unpadded block-space heightmap using the same
+     * Computes local slope magnitude on an unpadded block-space heightmap using the
+     * same
      * central-difference formula as worldgen.
      */
-    public static float computeLocalSlope(short[][] heightmap, int width, int height, int lx, int lz, float pixelSizeM) {
+    public static float computeLocalSlope(short[][] heightmap, int width, int height, int lx, int lz,
+            float pixelSizeM) {
         return BiomeNeighborhood.computeLocalSlope(heightmap, width, height, lx, lz, pixelSizeM);
     }
 
@@ -626,7 +653,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 state, noise, target, clampedDepth, baseClimate.temperature(), caveClimate.humidity(),
                 elevMeters, slope, nearOcean, blockX, blockZ);
         ResourceLocation biomeId = resolved != null
-                ? resolved.unwrapKey().map(ResourceKey::location).orElse(ResourceLocation.withDefaultNamespace("plains"))
+                ? resolved.unwrapKey().map(ResourceKey::location)
+                        .orElse(ResourceLocation.withDefaultNamespace("plains"))
                 : ResourceLocation.withDefaultNamespace("plains");
 
         return new BiomeClimateSample(
@@ -656,8 +684,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             return new BaseClimate(clamp(mappedTemp, -0.98f, 0.98f), clamp(mappedHumid, -0.98f, 0.98f));
         }
 
-        // Fallback when climate channels are absent (e.g., synthetic TestHeightmapSupplier):
-        // lapse temperature smoothly with elevation from temperate lowland to frozen alpine peaks.
+        // Fallback when climate channels are absent (e.g., synthetic
+        // TestHeightmapSupplier):
+        // lapse temperature smoothly with elevation from temperate lowland to frozen
+        // alpine peaks.
         float lapse = clamp(
                 (elevMeters - NO_CLIMATE_LAPSE_START_ELEV_METERS) / NO_CLIMATE_LAPSE_SPAN_METERS,
                 0.0f, 1.0f);
@@ -678,8 +708,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         float erosion = computeErosion(elevMeters, slope, temperature, humidity, eNoise, nearOcean);
         float weirdness = clamp(wNoise * WEIRDNESS_SCALE, -WEIRDNESS_LIMIT, WEIRDNESS_LIMIT);
 
-        // Keep dry land outside the vacated [-0.05, 0.05] river weirdness gap so 6D nearest-neighbor
-        // lookup does not leak inland columns into coastal beaches or arid lowlands into swamps.
+        // Keep dry land outside the vacated [-0.05, 0.05] river weirdness gap so 6D
+        // nearest-neighbor
+        // lookup does not leak inland columns into coastal beaches or arid lowlands
+        // into swamps.
         if (elevMeters >= 0 && Math.abs(weirdness) < VALLEY_MIN_ABS_WEIRDNESS) {
             weirdness = weirdness >= 0.0f ? VALLEY_MIN_ABS_WEIRDNESS : -VALLEY_MIN_ABS_WEIRDNESS;
         }
@@ -737,7 +769,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         if (elevMeters > ALPINE_MIN_ELEV_METERS) {
             return clamp(0.55f + 0.40f * cNoise, 0.32f, 0.95f);
         }
-        // Inland: span nearInland (-0.11..0.03), midInland (0.03..0.30), farInland (0.30..1.0)
+        // Inland: span nearInland (-0.11..0.03), midInland (0.03..0.30), farInland
+        // (0.30..1.0)
         float elevFactor = clamp((elevMeters - BiomeNeighborhood.COAST_MAX_ELEV_METERS) / 1400.0f, 0.0f, 0.72f);
         return clamp(0.05f + elevFactor + 0.88f * cNoise, -0.10f, 0.92f);
     }
@@ -762,11 +795,15 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             return clamp(0.68f + 0.35f * eNoise, 0.56f, 0.95f); // swamp / mangrove_swamp
         }
         if (elevMeters >= WINDSWEPT_MIN_ELEV_METERS && eNoise >= 0.08f && eNoise <= 0.22f) {
-            return 0.50f; // erosion 5 ([0.45, 0.55]) band for windswept_savanna / windswept_gravelly_hills
+            return 0.50f; // erosion 5 ([0.45, 0.55]) band for windswept_savanna /
+                          // windswept_gravelly_hills
         }
-        // Lowland/midland: span flat (0.05..0.45), windswept (0.45..0.55), hills (-0.375..0.05), eroded (0.55..0.85).
-        // Vanilla selects swamp/mangrove_swamp in E6 ([0.55, 1.0]) regardless of humidity, so cap arid
-        // non-freezing lowlands just below 0.55 to keep swamps grounded in humid regions.
+        // Lowland/midland: span flat (0.05..0.45), windswept (0.45..0.55), hills
+        // (-0.375..0.05), eroded (0.55..0.85).
+        // Vanilla selects swamp/mangrove_swamp in E6 ([0.55, 1.0]) regardless of
+        // humidity, so cap arid
+        // non-freezing lowlands just below 0.55 to keep swamps grounded in humid
+        // regions.
         float maxLowlandErosion = (temperature >= SWAMP_MIN_TEMP && humidity < SWAMP_MIN_HUMIDITY) ? 0.54f : 0.85f;
         return clamp(0.18f + 1.35f * eNoise, -0.48f, maxLowlandErosion);
     }
@@ -800,10 +837,14 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 continue;
             }
             double score = Math.abs(entry.targetTemp() - targetTemp) * 2.0;
-            if (entry.isMountain() && !isMountain) score += 0.6;
-            if (!entry.isMountain() && isMountain && entry.targetTemp() > -0.2f) score += 0.4;
-            if (!entry.hasPrecipitation() && targetHumid > 0.35f) score += 0.5;
-            if (entry.hasPrecipitation() && targetHumid < -0.55f) score += 0.5;
+            if (entry.isMountain() && !isMountain)
+                score += 0.6;
+            if (!entry.isMountain() && isMountain && entry.targetTemp() > -0.2f)
+                score += 0.4;
+            if (!entry.hasPrecipitation() && targetHumid > 0.35f)
+                score += 0.5;
+            if (entry.hasPrecipitation() && targetHumid < -0.55f)
+                score += 0.5;
 
             if (score < bestScore - 0.15) {
                 bestScore = score;
@@ -842,7 +883,7 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             if (visited.contains(key)) {
                 return true;
             }
-            if (visited.size() >= maxTiles) {
+            if (this.isExhausted()) {
                 return false;
             }
             visited.add(key);
@@ -901,11 +942,16 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     /**
      * Bounded square-ring search for biome location.
      *
-     * <p>When a synthetic {@code TestHeightmapSupplier} is installed (without a
-     * {@code TestCoarseSupplier}), samples full-resolution {@link #getNoiseBiome} capped at
-     * {@code LOCATE_MAX_TILES}. On the real ONNX {@code WorldPipeline}, uncached searches use
-     * only the coarse pipeline stage; detailed terrain is classified only when its tile is
-     * already cached so interactive location never blocks on 256x256 diffusion inference.
+     * <p>
+     * When a synthetic {@code TestHeightmapSupplier} is installed (without a
+     * {@code TestCoarseSupplier}), samples full-resolution {@link #getNoiseBiome}
+     * capped at
+     * {@code LOCATE_MAX_TILES}. On the real ONNX {@code WorldPipeline}, uncached
+     * searches use
+     * only the coarse pipeline stage; detailed terrain is classified only when its
+     * tile is
+     * already cached so interactive location never blocks on 256x256 diffusion
+     * inference.
      */
     private Pair<BlockPos, Holder<Biome>> locate(int cx, int cz, int[] ys, int radius, int interval,
             Predicate<Holder<Biome>> predicate, Climate.Sampler sampler, boolean allowComputeCoarse) {
@@ -949,7 +995,8 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 return found;
             }
             if (!evaluatedAnyInRing) {
-                if (useHighResSupplier ? highResBudget.isExhausted() : (allowComputeCoarse && coarseBudget.isExhausted())) {
+                if (useHighResSupplier ? highResBudget.isExhausted()
+                        : (allowComputeCoarse && coarseBudget.isExhausted())) {
                     return null;
                 }
             }
@@ -1034,8 +1081,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         int start = Math.max(minY, Math.min(maxY, originY));
         out.add(start);
         for (int d = step; start - d >= minY || start + d <= maxY; d += step) {
-            if (start - d >= minY) out.add(start - d);
-            if (start + d <= maxY) out.add(start + d);
+            if (start - d >= minY)
+                out.add(start - d);
+            if (start + d <= maxY)
+                out.add(start + d);
         }
         return out.stream().mapToInt(Integer::intValue).toArray();
     }
