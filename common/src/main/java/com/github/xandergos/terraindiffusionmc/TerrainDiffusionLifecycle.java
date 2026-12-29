@@ -89,10 +89,25 @@ public final class TerrainDiffusionLifecycle {
     }
 
     /**
+     * Called at the head of {@code MinecraftServer.createLevels}, before
+     * {@code onWorldLoad}, {@code SpawnSelector}, and spawn-area preparation run.
+     */
+    public static void onServerLevelsCreating() {
+        LocalTerrainProvider.resetShutdown();
+        LocalTerrainProvider.clearCache();
+    }
+
+    /**
      * Called by each loader when the server is starting.
+     *
+     * <p>
+     * On NeoForge, {@code ServerStartingEvent} fires after {@code loadLevel()}
+     * finishes spawn selection and spawn-area preparation, so stale caches are
+     * cleared in {@link #onServerLevelsCreating()} and {@link #onServerStopping()}
+     * instead of wiping freshly generated spawn tiles here.
      */
     public static void onServerStarting() {
-        LocalTerrainProvider.clearCache();
+        LocalTerrainProvider.resetShutdown();
     }
 
     /**
@@ -100,6 +115,7 @@ public final class TerrainDiffusionLifecycle {
      */
     public static void onWorldLoad(ServerLevel world) {
         if (world.dimension() == Level.OVERWORLD) {
+            LocalTerrainProvider.resetShutdown();
             WorldScaleManager.initializeForWorld(world);
             LocalTerrainProvider.init(world.getSeed());
             if (world.getChunkSource().getGenerator().getBiomeSource() instanceof TerrainDiffusionBiomeSource tdbs) {
@@ -112,6 +128,8 @@ public final class TerrainDiffusionLifecycle {
      * Called by each loader when the server is stopping.
      */
     public static void onServerStopping() {
+        LocalTerrainProvider.beginShutdown();
+        LocalTerrainProvider.clearCache();
         ExplorerServer.setBiomeSource(null);
         ExplorerServer.stop();
     }

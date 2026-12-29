@@ -6,6 +6,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BiomeMixin",
+    "ChunkGeneratorMixin",
+    "MapItemMixin",
     "MinecraftServerMixin",
     "NoiseBasedChunkGeneratorMixin"
   ],

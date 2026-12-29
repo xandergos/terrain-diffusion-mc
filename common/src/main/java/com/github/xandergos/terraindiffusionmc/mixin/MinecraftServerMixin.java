@@ -1,5 +1,7 @@
 package com.github.xandergos.terraindiffusionmc.mixin;
 
+import com.github.xandergos.terraindiffusionmc.TerrainDiffusionLifecycle;
+import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.pipeline.SpawnSelector;
 import com.github.xandergos.terraindiffusionmc.world.TerrainDiffusionBiomeSource;
 import net.minecraft.core.BlockPos;
@@ -19,9 +21,15 @@ public class MinecraftServerMixin {
 
     @Inject(method = "createLevels", at = @At("HEAD"))
     private void applyDatapackBiomeClimateOverrides(ChunkProgressListener progressListener, CallbackInfo ci) {
+        TerrainDiffusionLifecycle.onServerLevelsCreating();
         MinecraftServer self = (MinecraftServer) (Object) this;
         TerrainDiffusionBiomeSource.applyDatapackMultiNoiseOverride(
                 self.getResourceManager(), self.registryAccess());
+    }
+
+    @Inject(method = "halt", at = @At("HEAD"))
+    private void cancelTerrainInferenceOnHalt(boolean waitForServer, CallbackInfo ci) {
+        LocalTerrainProvider.beginShutdown();
     }
 
     @Inject(method = "setInitialSpawn", at = @At("HEAD"), cancellable = true)

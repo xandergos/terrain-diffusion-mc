@@ -1,13 +1,12 @@
 # Fork of Terrain Diffusion Mod [[Modrinth]](https://modrinth.com/mod/terrain-diffusion)
 
-#### UPDATE: The research behind this mod has been accepted to SIGGRAPH 2026, the world's premier graphics conference! That means the research was officially peer reviewed and recognized as a significant contribution to the field. Enjoy the mod!
-
 This is fork of [Terrain Diffusion MC](https://github.com/xandergos/terrain-diffusion-mc), a multiplatform Minecraft mod integrating [Terrain Diffusion](https://github.com/xandergos/terrain-diffusion).
 
 ## Changes in this fork
 
 1. Adds support for generation of 50 vanilla overworld biomes in Minecraft version 1.21.1 by default (excluding rivers and mushroom fields), as well as compatibility for **datapacks** that modify biomes and/or add entirely new ones to the overworld. This is accomplished by rewriting the `TerrainDiffusionBiomeSource` class to add a full set of translation rules + biome location tooling.
 2. Updates the ONNX runtime to version 1.32.0, which leads to ~3-4x boosts on terrain inference times, increases CoreML node coverage 90.8–94.2%, and removes the subgraph usage causing `Context leak detected, CoreAnalytics returned false` log spam on macOS.
+3. Adds support for locating biomes and structures (using only coarse inference to generate new tiles).
 
 ## Building from Source
 
@@ -91,9 +90,3 @@ cd onnxruntime
 ```
 
 The built jar appears in `java/build/`. Rename it to `onnxruntime-dml.jar` and place it in `libs/` in this repository.
-
-## Note For Mod Developers
-
-While modifying the AI terrain itself is quite complex, the integration with Minecraft biomes is extremely simple. The model outputs elevation + 4 climate variables, and this is converted to Minecraft biomes with hand-written rules. This is the most immediate way to improve the quality of the terrain and is relatively easy, but takes time to get realistic. The entire biome classifier is [only 250 lines](https://github.com/xandergos/terrain-diffusion-mc/blob/master/src/main/java/com/github/xandergos/terraindiffusionmc/pipeline/BiomeClassifier.java).
-
-The terrain diversity far outpaces the biome diversity and there's a real opportunity to close that gap. I'm hoping someone goes crazy with it.
