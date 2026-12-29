@@ -1,5 +1,6 @@
 package com.github.xandergos.terraindiffusionmc.pipeline;
 
+import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import com.github.xandergos.terraindiffusionmc.infinitetensor.FloatTensor;
 import com.github.xandergos.terraindiffusionmc.world.WorldScaleManager;
 import org.slf4j.Logger;
@@ -9,11 +10,14 @@ import java.util.Comparator;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -46,6 +50,7 @@ public final class LocalTerrainProvider {
     private static final int MAX_CACHE_SIZE = 64;
     private static final int MAX_CACHE_SIZE_HEADROOM = 8;
     private static final int MAX_COARSE_CACHE_SIZE = 16384;
+    private static final long SHUTDOWN_POLL_INTERVAL_MS = 250L;
 
     // Default spawn/explorer coarse range pre-warmed once already resident in
     // MemoryTileStore.
@@ -212,6 +217,7 @@ public final class LocalTerrainProvider {
     private static volatile TestHeightmapSupplier TEST_HEIGHTMAP_SUPPLIER;
     private static volatile TestCoarseSupplier TEST_COARSE_SUPPLIER;
     private static volatile LocalTerrainProvider INSTANCE;
+    private static volatile boolean SHUTTING_DOWN;
 
     private final WorldPipeline pipeline;
 
@@ -261,11 +267,35 @@ public final class LocalTerrainProvider {
     }
 
     /**
+     * Marks the provider as shutting down and cancels any queued (not yet started)
+     * heightmap tasks so callers waiting on {@code INFERENCE_EXECUTOR} unblock
+     * promptly without aborting native ONNX calls mid-execution.
+     */
+    public static void beginShutdown() {
+        SHUTTING_DOWN = true;
+        for (Future<HeightmapData> future : PENDING.values()) {
+            future.cancel(false);
+        }
+        PENDING.clear();
+    }
+
+    /** Clears the shutdown flag when a new server/world session starts. */
+    public static void resetShutdown() {
+        SHUTTING_DOWN = false;
+    }
+
+    /** Returns true if a server shutdown has cancelled pending terrain inference. */
+    public static boolean isShuttingDown() {
+        return SHUTTING_DOWN;
+    }
+
+    /**
      * Initializes the provider with the given 64-bit world seed. Creates the
      * pipeline once;
      * subsequent worlds only update the seed and clear caches.
      */
     public static synchronized void init(long seed) {
+        resetShutdown();
         if (TEST_HEIGHTMAP_SUPPLIER != null) {
             clearCache();
             return;
@@ -284,6 +314,7 @@ public final class LocalTerrainProvider {
      * visualization and elevation histogram tools.
      */
     public static synchronized void initCoarseOnly(long seed) {
+        resetShutdown();
         ModelAssetManager.ensureCoarseAssetsReady();
         if (INSTANCE != null && INSTANCE.pipeline != null) {
             if (!INSTANCE.pipeline.isCoarseOnly()) {
@@ -505,13 +536,19 @@ public final class LocalTerrainProvider {
         if (!allowCompute || resolved != null) {
             return resolved;
         }
+        if (SHUTTING_DOWN || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
         LocalTerrainProvider provider = INSTANCE;
         if (provider == null || provider.pipeline == null) {
             return null;
         }
 
         try {
-            return submitToInferenceThread(() -> {
+            Future<CoarseSample> future = INFERENCE_EXECUTOR.submit(() -> {
+                if (SHUTTING_DOWN) {
+                    return null;
+                }
                 CoarseSample cached = lookupCachedCoarse(key);
                 if (cached != null) {
                     return cached;
@@ -520,10 +557,22 @@ public final class LocalTerrainProvider {
                 populateCoarseCache(slice, ci, cj, ci + 1, cj + 1);
                 return COARSE_CACHE.get(key);
             });
+            return awaitFuture(future);
         } catch (Exception e) {
+            if (SHUTTING_DOWN) {
+                return null;
+            }
             LOG.warn("Coarse biome sample failed at coarse ({}, {}): {}", ci, cj, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Lock-free lookup of an already-cached coarse cell without triggering
+     * inference or invoking test suppliers.
+     */
+    public static CoarseSample getCachedCoarseSample(int ci, int cj) {
+        return COARSE_CACHE.get(BiomeNeighborhood.coarseCellKey(ci, cj));
     }
 
     private static CoarseSample lookupCachedCoarse(long key) {
@@ -536,8 +585,11 @@ public final class LocalTerrainProvider {
         if (cached != null) {
             return cached;
         }
+        if (allowCompute && (SHUTTING_DOWN || Thread.currentThread().isInterrupted())) {
+            return null;
+        }
         CoarseSample sample = testSupplier.sampleCoarse(ci, cj, allowCompute);
-        if (sample != null) {
+        if (sample != null && !SHUTTING_DOWN) {
             putCoarseCache(key, sample);
         }
         return sample;
@@ -619,11 +671,36 @@ public final class LocalTerrainProvider {
     }
 
     /**
+     * Returns true if the configured heightmap tile covering {@code (blockX, blockZ)}
+     * is already resident in {@link #CACHE}.
+     */
+    public static boolean isBlockTileCached(int blockX, int blockZ) {
+        int tileSize = TerrainDiffusionConfig.tileSize();
+        int tileShift = Integer.numberOfTrailingZeros(tileSize);
+        int blockStartX = (blockX >> tileShift) << tileShift;
+        int blockStartZ = (blockZ >> tileShift) << tileShift;
+        return CACHE.containsKey(new CacheKey(blockStartZ, blockStartX, blockStartZ + tileSize, blockStartX + tileSize));
+    }
+
+    /**
+     * Returns true if all heightmap tiles covering the axis-aligned block rectangle
+     * {@code [minBlockX, maxBlockX] x [minBlockZ, maxBlockZ]} are already resident
+     * in {@link #CACHE}.
+     */
+    public static boolean isChunkAreaTileCached(int minBlockX, int minBlockZ, int maxBlockX, int maxBlockZ) {
+        return isBlockTileCached(minBlockX, minBlockZ)
+                && isBlockTileCached(maxBlockX, minBlockZ)
+                && isBlockTileCached(minBlockX, maxBlockZ)
+                && isBlockTileCached(maxBlockX, maxBlockZ);
+    }
+
+    /**
      * Fetches the heightmap for a block-coordinate region ({@code i = Z, j = X}).
      *
      * <p>
      * Blocks the calling thread until the tile is ready (uncached tiles can take
-     * 10-30+ seconds).
+     * 10-30+ seconds). Returns {@code null} immediately if the server is shutting
+     * down or the calling thread is interrupted.
      */
     public HeightmapData fetchHeightmap(int i1, int j1, int i2, int j2) {
         CacheKey key = new CacheKey(i1, j1, i2, j2);
@@ -633,11 +710,17 @@ public final class LocalTerrainProvider {
             return cached.data;
         }
 
+        if (SHUTTING_DOWN || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
+
         TestHeightmapSupplier testSupplier = TEST_HEIGHTMAP_SUPPLIER;
         if (testSupplier != null) {
             HeightmapData data = testSupplier.fetchHeightmap(i1, j1, i2, j2);
-            CACHE.put(key, new CacheEntry(data, new AtomicLong(CACHE_CLOCK.incrementAndGet())));
-            evictLruTo(MAX_CACHE_SIZE);
+            if (data != null && !SHUTTING_DOWN) {
+                CACHE.put(key, new CacheEntry(data, new AtomicLong(CACHE_CLOCK.incrementAndGet())));
+                evictLruTo(MAX_CACHE_SIZE);
+            }
             return data;
         }
 
@@ -647,6 +730,10 @@ public final class LocalTerrainProvider {
     private HeightmapData genHeightmap(CacheKey key, int i1, int j1, int i2, int j2) {
         int scale = WorldScaleManager.getCurrentScale();
         FutureTask<HeightmapData> task = new FutureTask<>(() -> {
+            if (SHUTTING_DOWN) {
+                PENDING.remove(key);
+                return null;
+            }
             long computedWindowCountBefore = pipeline.getTotalComputedWindowCount();
             HeightmapData data = scale <= 1
                     ? handle1x(i1, j1, i2, j2)
@@ -655,24 +742,53 @@ public final class LocalTerrainProvider {
             LOG.info(
                     "Terrain Diffusion ({}) finished generating region {}x{} ({} newly computed windows)",
                     OnnxModel.getResolvedInferenceProvider(), j2 - j1, i2 - i1, newlyComputedWindowCount);
-            CACHE.put(key, new CacheEntry(data, new AtomicLong(CACHE_CLOCK.incrementAndGet())));
-            evictLruTo(MAX_CACHE_SIZE);
+            if (!SHUTTING_DOWN && data != null) {
+                CACHE.put(key, new CacheEntry(data, new AtomicLong(CACHE_CLOCK.incrementAndGet())));
+                evictLruTo(MAX_CACHE_SIZE);
+            }
             PENDING.remove(key);
             return data;
         });
         Future<HeightmapData> existing = PENDING.putIfAbsent(key, task);
         FutureTask<HeightmapData> toRun = (existing == null) ? task : (FutureTask<HeightmapData>) existing;
         if (existing == null) {
+            if (SHUTTING_DOWN) {
+                PENDING.remove(key, task);
+                return null;
+            }
             LOG.info(
                     "Terrain Diffusion ({}) uncached region requested: ({}, {})-({}, {}) size {}x{}",
                     OnnxModel.getResolvedInferenceProvider(), j1, i1, j2, i2, j2 - j1, i2 - i1);
             INFERENCE_EXECUTOR.submit(toRun);
         }
         try {
-            return toRun.get();
+            return awaitFuture(toRun);
         } catch (Exception e) {
-            PENDING.remove(key);
+            PENDING.remove(key, toRun);
+            if (SHUTTING_DOWN) {
+                return null;
+            }
             throw new RuntimeException("Terrain tile failed: " + key, e);
+        }
+    }
+
+    private static <T> T awaitFuture(Future<T> future) throws Exception {
+        while (true) {
+            if (SHUTTING_DOWN) {
+                future.cancel(false);
+                return null;
+            }
+            try {
+                return future.get(SHUTDOWN_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                // Re-check shutdown and interrupt state on each poll slice.
+            } catch (CancellationException ignored) {
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                future.cancel(false);
+                return null;
+            }
         }
     }
 

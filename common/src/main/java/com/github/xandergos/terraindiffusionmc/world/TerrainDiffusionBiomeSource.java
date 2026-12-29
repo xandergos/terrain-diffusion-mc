@@ -2,6 +2,7 @@ package com.github.xandergos.terraindiffusionmc.world;
 
 import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import com.github.xandergos.terraindiffusionmc.pipeline.BiomeNeighborhood;
+import com.github.xandergos.terraindiffusionmc.pipeline.CoarseQueryContext;
 import com.github.xandergos.terraindiffusionmc.pipeline.FastNoiseLite;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider.CoarseSample;
@@ -253,6 +254,30 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
     }
 
     @Override
+    public Set<Holder<Biome>> getBiomesWithin(int x, int y, int z, int radius, Climate.Sampler sampler) {
+        if (!CoarseQueryContext.isActive()) {
+            return super.getBiomesWithin(x, y, z, radius, sampler);
+        }
+        int minQx = QuartPos.fromBlock(x - radius);
+        int minQy = QuartPos.fromBlock(y - radius);
+        int minQz = QuartPos.fromBlock(z - radius);
+        int maxQx = QuartPos.fromBlock(x + radius);
+        int maxQy = QuartPos.fromBlock(y + radius);
+        int maxQz = QuartPos.fromBlock(z + radius);
+        int step = Math.max(1, Math.min(4, Math.max(maxQx - minQx, maxQz - minQz)));
+        Set<Holder<Biome>> result = new HashSet<>();
+        for (int qz = minQz; qz <= maxQz; qz += step) {
+            for (int qx = minQx; qx <= maxQx; qx += step) {
+                for (int qy = minQy; qy <= maxQy; qy += step) {
+                    result.add(this.getNoiseBiome(qx, qy, qz, sampler));
+                }
+            }
+        }
+        result.add(this.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler));
+        return result;
+    }
+
+    @Override
     public Holder<Biome> getNoiseBiome(int x, int y, int z, Climate.Sampler noise) {
         ResolvedState state = ensureResolved();
         int blockX = QuartPos.toBlock(x);
@@ -264,12 +289,52 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         int blockStartX = (blockX >> tileShift) << tileShift;
         int blockStartZ = (blockZ >> tileShift) << tileShift;
 
+        CoarseQueryContext coarseCtx = CoarseQueryContext.current();
+        if (coarseCtx != null) {
+            HeightmapData cached = LocalTerrainProvider.getCachedHeightmap(
+                    blockStartZ, blockStartX, blockStartZ + tileSize, blockStartX + tileSize);
+            if (cached != null && cached.heightmap != null) {
+                return classifyFromHeightmap(state, cached, blockStartX, blockStartZ, blockX, blockY, blockZ);
+            }
+            CoarseSample sample = coarseCtx.sampleCoarseAtBlock(blockX, blockZ);
+            if (sample == null) {
+                return state.fallbackBiome();
+            }
+            return classifyFromCoarse(state, blockX, blockY, blockZ, sample);
+        }
+
         HeightmapData data = LocalTerrainProvider.getInstance()
                 .fetchHeightmap(blockStartZ, blockStartX, blockStartZ + tileSize, blockStartX + tileSize);
         if (data == null || data.heightmap == null) {
             return state.fallbackBiome();
         }
         return classifyFromHeightmap(state, data, blockStartX, blockStartZ, blockX, blockY, blockZ);
+    }
+
+    private static Holder<Biome> classifyFromCoarse(
+            ResolvedState state, int blockX, int blockY, int blockZ, CoarseSample sample) {
+        boolean nearOcean = isCoarseNearOcean(blockX, blockZ, sample.elevMeters());
+        return sampleAtBlock(state, blockX, blockY, blockZ,
+                sample.elevMeters(), 0.0f,
+                sample.tempC(), sample.precip(), true, nearOcean).biome();
+    }
+
+    private static boolean isCoarseNearOcean(int blockX, int blockZ, short elevMeters) {
+        if (!BiomeNeighborhood.isCoastalElevation(elevMeters)) {
+            return false;
+        }
+        int[] coarseCoords = LocalTerrainProvider.blockToCoarseCoords(blockX, blockZ);
+        int ci = coarseCoords[0];
+        int cj = coarseCoords[1];
+        return isCachedCoarseOcean(ci - 1, cj)
+                || isCachedCoarseOcean(ci + 1, cj)
+                || isCachedCoarseOcean(ci, cj - 1)
+                || isCachedCoarseOcean(ci, cj + 1);
+    }
+
+    private static boolean isCachedCoarseOcean(int ci, int cj) {
+        CoarseSample neighbor = LocalTerrainProvider.getCachedCoarseSample(ci, cj);
+        return neighbor != null && neighbor.elevMeters() < 0;
     }
 
     // =========================================================================
@@ -783,6 +848,10 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             visited.add(key);
             return true;
         }
+
+        boolean isExhausted() {
+            return visited.size() >= maxTiles;
+        }
     }
 
     private static final class BestMatch {
@@ -851,7 +920,11 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
         TileBudget coarseBudget = new TileBudget(LOCATE_MAX_COARSE_TILES);
 
         for (int r = 0; r <= radius; r += step) {
+            if (LocalTerrainProvider.isShuttingDown() || Thread.currentThread().isInterrupted()) {
+                return null;
+            }
             BestMatch best = new BestMatch();
+            boolean evaluatedAnyInRing = false;
             int points = r == 0 ? 1 : (8 * r) / step;
             for (int k = 0; k < points; k++) {
                 int[] delta = ringOffset(r, step, k);
@@ -861,33 +934,43 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
                 int bz = cz + dz;
 
                 if (useHighResSupplier) {
-                    sampleHighResAtPoint(highResBudget, tileShift, bx, bz, dx, dz, ys, predicate, sampler, best);
+                    if (sampleHighResAtPoint(highResBudget, tileShift, bx, bz, dx, dz, ys, predicate, sampler, best)) {
+                        evaluatedAnyInRing = true;
+                    }
                 } else {
-                    sampleCachedOrCoarseAtPoint(state, coarseBudget, tileSize, tileShift, coarseStride,
-                            allowComputeCoarse, bx, bz, dx, dz, ys, predicate, best);
+                    if (sampleCachedOrCoarseAtPoint(state, coarseBudget, tileSize, tileShift, coarseStride,
+                            allowComputeCoarse, bx, bz, dx, dz, ys, predicate, best)) {
+                        evaluatedAnyInRing = true;
+                    }
                 }
             }
             Pair<BlockPos, Holder<Biome>> found = best.toPair();
             if (found != null) {
                 return found;
             }
+            if (!evaluatedAnyInRing) {
+                if (useHighResSupplier ? highResBudget.isExhausted() : (allowComputeCoarse && coarseBudget.isExhausted())) {
+                    return null;
+                }
+            }
         }
         return null;
     }
 
-    private void sampleHighResAtPoint(
+    private boolean sampleHighResAtPoint(
             TileBudget budget, int tileShift, int bx, int bz, int dx, int dz,
             int[] ys, Predicate<Holder<Biome>> predicate, Climate.Sampler sampler, BestMatch best) {
         if (!budget.tryAcquire(bx >> tileShift, bz >> tileShift)) {
-            return;
+            return false;
         }
         int qx = QuartPos.fromBlock(bx);
         int qz = QuartPos.fromBlock(bz);
         tryMatchVerticalColumn(best, ys, bx, bz, dx, dz, predicate,
                 y -> getNoiseBiome(qx, QuartPos.fromBlock(y), qz, sampler));
+        return true;
     }
 
-    private void sampleCachedOrCoarseAtPoint(
+    private boolean sampleCachedOrCoarseAtPoint(
             ResolvedState state, TileBudget coarseBudget, int tileSize, int tileShift, int coarseStride,
             boolean allowComputeCoarse, int bx, int bz, int dx, int dz,
             int[] ys, Predicate<Holder<Biome>> predicate, BestMatch best) {
@@ -902,22 +985,21 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
             tryMatchVerticalColumn(best, ys, bx, bz, dx, dz, predicate,
                     y -> classifyFromHeightmap(state, cachedData, blockStartX, blockStartZ,
                             snappedX, snapToQuartBlock(y), snappedZ));
-            return;
+            return true;
         }
 
         int[] coarseCoords = LocalTerrainProvider.blockToCoarseCoords(bx, bz);
         if (allowComputeCoarse && !coarseBudget.tryAcquire(
                 Math.floorDiv(coarseCoords[0], coarseStride), Math.floorDiv(coarseCoords[1], coarseStride))) {
-            return;
+            return false;
         }
         CoarseSample sample = LocalTerrainProvider.sampleCoarseAtBlock(bx, bz, allowComputeCoarse);
         if (sample == null) {
-            return;
+            return false;
         }
         tryMatchVerticalColumn(best, ys, bx, bz, dx, dz, predicate,
-                y -> sampleAtBlock(state, snappedX, snapToQuartBlock(y), snappedZ,
-                        sample.elevMeters(), 0.0f,
-                        sample.tempC(), sample.precip(), true, false).biome());
+                y -> classifyFromCoarse(state, snappedX, snapToQuartBlock(y), snappedZ, sample));
+        return true;
     }
 
     private static void tryMatchVerticalColumn(
