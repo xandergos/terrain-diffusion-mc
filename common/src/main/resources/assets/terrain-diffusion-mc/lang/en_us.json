@@ -4,6 +4,43 @@
   "terrain-diffusion-mc.world_settings.open_button": "Terrain Settings",
   "terrain-diffusion-mc.world_settings.scale": "World Scale",
   "terrain-diffusion-mc.world_settings.world_scale_description": "Set World Scale for this world.",
-  "terrain-diffusion-mc.world_settings.scale_error": "Scale must be an integer >= 1"
-}
+  "terrain-diffusion-mc.world_settings.scale_error": "Scale must be an integer >= 1",
 
+  "terrain_diffusion_mc.configuration.title": "Terrain Diffusion MC Configuration",
+  "terrain_diffusion_mc.configuration.section.terrain.diffusion.mc.toml": "Terrain Diffusion MC Settings",
+  "terrain_diffusion_mc.configuration.section.terrain.diffusion.mc.toml.title": "Terrain Diffusion MC Settings",
+
+  "terrain-diffusion-mc.config.title": "Terrain Diffusion MC Configuration",
+  "terrain-diffusion-mc.config.category.general": "General",
+  "terrain-diffusion-mc.config.category.inference": "Inference",
+  "terrain-diffusion-mc.config.category.explorer": "Explorer",
+  "terrain-diffusion-mc.config.category.spawn_search": "Spawn Search",
+
+  "terrain-diffusion-mc.config.validate_model": "Validate Model Checksums",
+  "terrain-diffusion-mc.config.validate_model.tooltip": "Validate SHA-256 for pre-existing files in terrain-diffusion-models. Disable to allow custom user-provided models without hash checks.",
+  "terrain-diffusion-mc.config.tile_size": "Tile Size",
+  "terrain-diffusion-mc.config.tile_size.tooltip": "Terrain generation region side length in blocks. Must be a positive power of 2 (e.g., 128, 256, 512, 1024).",
+  "terrain-diffusion-mc.config.tile_size.error": "Tile size must be a positive power of 2 (e.g., 128, 256, 512, 1024).",
+
+  "terrain-diffusion-mc.config.inference": "Inference",
+  "terrain-diffusion-mc.config.inference.tooltip": "ONNX Runtime inference device and GPU memory settings.",
+  "terrain-diffusion-mc.config.inference.device": "Inference Device",
+  "terrain-diffusion-mc.config.inference.device.tooltip": "Device used for model inference: cpu, gpu, or auto (try GPU then fall back to CPU). Ignored on the CPU build (always treated as auto).",
+  "terrain-diffusion-mc.config.inference.device.cpu": "CPU",
+  "terrain-diffusion-mc.config.inference.device.gpu": "GPU",
+  "terrain-diffusion-mc.config.inference.device.auto": "Auto",
+  "terrain-diffusion-mc.config.inference.offload_models": "Offload Inactive Models",
+  "terrain-diffusion-mc.config.inference.offload_models.tooltip": "Offload inactive models from VRAM so only one model occupies the GPU at a time (keeps peak VRAM to 1.5-2 GB).",
+
+  "terrain-diffusion-mc.config.explorer": "Explorer",
+  "terrain-diffusion-mc.config.explorer.tooltip": "Settings for the local /td-explore web UI.",
+  "terrain-diffusion-mc.config.explorer.port": "Explorer Port",
+  "terrain-diffusion-mc.config.explorer.port.tooltip": "TCP port for the local terrain explorer web UI (1-65535). Takes effect next time /td-explore starts.",
+
+  "terrain-diffusion-mc.config.spawn_search": "Spawn Search",
+  "terrain-diffusion-mc.config.spawn_search.tooltip": "Coarse-pixel region sizes used to search for land near (0, 0).",
+  "terrain-diffusion-mc.config.spawn_search.initial_size": "Initial Search Size",
+  "terrain-diffusion-mc.config.spawn_search.initial_size.tooltip": "Initial NxN coarse-pixel region size centered at (0, 0).",
+  "terrain-diffusion-mc.config.spawn_search.max_size": "Maximum Search Size",
+  "terrain-diffusion-mc.config.spawn_search.max_size.tooltip": "Maximum NxN coarse-pixel region size before falling back to (0, 64, 0)."
+}

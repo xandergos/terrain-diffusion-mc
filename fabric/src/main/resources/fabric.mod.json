@@ -18,6 +18,9 @@
     ],
     "main": [
       "com.github.xandergos.terraindiffusionmc.TerrainDiffusionMc"
+    ],
+    "modmenu": [
+      "com.github.xandergos.terraindiffusionmc.client.TerrainDiffusionModMenuIntegration"
     ]
   },
   "mixins": [
@@ -31,5 +34,9 @@
     "fabricloader": ">=${loader_version}",
     "fabric": "*",
     "minecraft": "${minecraft_version}"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "cloth-config": "*"
   }
 }
