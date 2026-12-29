@@ -17,7 +17,8 @@ import java.util.Properties;
  * NightConfig-backed reader/writer for {@code terrain-diffusion-mc.toml} and
  * one-time migrator from legacy {@code terrain-diffusion-mc.properties}.
  *
- * <p>Uses explicit one-shot {@code load()}/{@code save()} calls with no autosave
+ * <p>
+ * Uses explicit one-shot {@code load()}/{@code save()} calls with no autosave
  * watcher so it cannot race with NeoForge's own config file watcher.
  */
 public final class TomlConfigIO {
@@ -57,7 +58,8 @@ public final class TomlConfigIO {
 
     /**
      * Writes {@code values} to {@code tomlPath}. Copies the commented default TOML
-     * resource first when creating a new file so comments and key ordering are preserved.
+     * resource first when creating a new file so comments and key ordering are
+     * preserved.
      */
     public static void write(Path tomlPath, ConfigValues values) throws IOException {
         Path parent = tomlPath.toAbsolutePath().getParent();
@@ -77,13 +79,20 @@ public final class TomlConfigIO {
     }
 
     /**
-     * Copies the bundled default {@code terrain-diffusion-mc.toml} resource to {@code tomlPath}.
+     * Copies the bundled default {@code terrain-diffusion-mc.toml} resource to
+     * {@code tomlPath}.
      */
     public static void copyDefaultResource(Path tomlPath) throws IOException {
         Path parent = tomlPath.toAbsolutePath().getParent();
         if (parent != null) {
             Files.createDirectories(parent);
         }
+        // getResourceAsStream is a method on Class<> objects that, when the input
+        // starts with a "/", creates an input stream at the path relative to the
+        // **source directory** of the project containing that class, both when the code
+        // is running from the filesystem and from a packaged .jar.
+        // Thus what this try clause does is get the default config located in the mod's
+        // source and copy-paste it into a real TOML at `tomlPath`.
         try (InputStream in = TomlConfigIO.class.getResourceAsStream(RESOURCE_PATH)) {
             if (in != null) {
                 Files.copy(in, tomlPath);
@@ -97,7 +106,8 @@ public final class TomlConfigIO {
     }
 
     /**
-     * Parses a legacy {@code terrain-diffusion-mc.properties} file into {@link ConfigValues}.
+     * Parses a legacy {@code terrain-diffusion-mc.properties} file into
+     * {@link ConfigValues}.
      */
     public static ConfigValues readLegacyProperties(Path propertiesPath) throws IOException {
         Properties props = new Properties();
@@ -108,7 +118,8 @@ public final class TomlConfigIO {
     }
 
     /**
-     * Migrates settings from {@code propertiesPath} into {@code tomlPath}, leaving the
+     * Migrates settings from {@code propertiesPath} into {@code tomlPath}, leaving
+     * the
      * legacy {@code .properties} file untouched for rollback safety.
      */
     public static ConfigValues migrateFromProperties(Path propertiesPath, Path tomlPath) throws IOException {
@@ -119,7 +130,8 @@ public final class TomlConfigIO {
     }
 
     /**
-     * Applies dotted-key string overrides (used by standalone CLIs) onto {@code base}.
+     * Applies dotted-key string overrides (used by standalone CLIs) onto
+     * {@code base}.
      */
     public static ConfigValues applyStringOverrides(ConfigValues base, Map<String, String> overrides) {
         if (overrides == null || overrides.isEmpty()) {
@@ -173,7 +185,8 @@ public final class TomlConfigIO {
         boolean validateModel = readBoolean(config, KEY_VALIDATE_MODEL, ConfigValues.DEFAULT_VALIDATE_MODEL);
         int explorerPort = readInt(config, KEY_EXPLORER_PORT, ConfigValues.DEFAULT_EXPLORER_PORT);
         if (!ConfigValues.isValidPort(explorerPort)) {
-            LOG.warn("Invalid {}: {}, using default {}", KEY_EXPLORER_PORT, explorerPort, ConfigValues.DEFAULT_EXPLORER_PORT);
+            LOG.warn("Invalid {}: {}, using default {}", KEY_EXPLORER_PORT, explorerPort,
+                    ConfigValues.DEFAULT_EXPLORER_PORT);
             explorerPort = ConfigValues.DEFAULT_EXPLORER_PORT;
         }
         int tileSize = readInt(config, KEY_TILE_SIZE, ConfigValues.DEFAULT_TILE_SIZE);
@@ -197,10 +210,14 @@ public final class TomlConfigIO {
     }
 
     private static ConfigValues fromProperties(Properties props) {
-        InferenceDevice device = parseDevice(props.getProperty(KEY_INFERENCE_DEVICE), ConfigValues.DEFAULT_INFERENCE_DEVICE);
-        boolean offloadModels = parseBoolean(props.getProperty(KEY_INFERENCE_OFFLOAD_MODELS), ConfigValues.DEFAULT_OFFLOAD_MODELS);
-        boolean validateModel = parseBoolean(props.getProperty(KEY_VALIDATE_MODEL), ConfigValues.DEFAULT_VALIDATE_MODEL);
-        int explorerPort = parseInt(KEY_EXPLORER_PORT, props.getProperty(KEY_EXPLORER_PORT), ConfigValues.DEFAULT_EXPLORER_PORT);
+        InferenceDevice device = parseDevice(props.getProperty(KEY_INFERENCE_DEVICE),
+                ConfigValues.DEFAULT_INFERENCE_DEVICE);
+        boolean offloadModels = parseBoolean(props.getProperty(KEY_INFERENCE_OFFLOAD_MODELS),
+                ConfigValues.DEFAULT_OFFLOAD_MODELS);
+        boolean validateModel = parseBoolean(props.getProperty(KEY_VALIDATE_MODEL),
+                ConfigValues.DEFAULT_VALIDATE_MODEL);
+        int explorerPort = parseInt(KEY_EXPLORER_PORT, props.getProperty(KEY_EXPLORER_PORT),
+                ConfigValues.DEFAULT_EXPLORER_PORT);
         int tileSize = parseInt(KEY_TILE_SIZE, props.getProperty(KEY_TILE_SIZE), ConfigValues.DEFAULT_TILE_SIZE);
         if (!ConfigValues.isValidTileSize(tileSize)) {
             LOG.warn("Invalid {}: {}, using default {}", KEY_TILE_SIZE, tileSize, ConfigValues.DEFAULT_TILE_SIZE);
