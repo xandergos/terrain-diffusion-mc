@@ -33,6 +33,7 @@ public final class ClothConfigScreenFactory {
         AtomicInteger explorerPort = new AtomicInteger(current.explorerPort());
         AtomicInteger spawnInitialSize = new AtomicInteger(current.spawnSearchInitialSize());
         AtomicInteger spawnMaxSize = new AtomicInteger(current.spawnSearchMaxSize());
+        AtomicReference<Double> baseElevationScale = new AtomicReference<>(current.baseElevationScale());
 
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
@@ -45,7 +46,8 @@ public final class ClothConfigScreenFactory {
                 explorerPort.get(),
                 tileSize.get(),
                 spawnInitialSize.get(),
-                spawnMaxSize.get()
+                spawnMaxSize.get(),
+                baseElevationScale.get()
         )));
 
         ConfigEntryBuilder entryBuilder = builder.entryBuilder();
@@ -125,6 +127,21 @@ public final class ClothConfigScreenFactory {
                 .setMax(ConfigValues.MAX_SPAWN_SEARCH_SIZE)
                 .setTooltip(Component.translatable("terrain-diffusion-mc.config.spawn_search.max_size.tooltip"))
                 .setSaveConsumer(spawnMaxSize::set)
+                .build());
+
+        ConfigCategory terrain = builder.getOrCreateCategory(
+                Component.translatable("terrain-diffusion-mc.config.category.terrain"));
+        terrain.addEntry(entryBuilder.startDoubleField(
+                        Component.translatable("terrain-diffusion-mc.config.terrain.base_elevation_scale"),
+                        current.baseElevationScale())
+                .setDefaultValue(ConfigValues.DEFAULT_BASE_ELEVATION_SCALE)
+                .setMin(ConfigValues.MIN_BASE_ELEVATION_SCALE)
+                .setMax(ConfigValues.MAX_BASE_ELEVATION_SCALE)
+                .setTooltip(Component.translatable("terrain-diffusion-mc.config.terrain.base_elevation_scale.tooltip"))
+                .setErrorSupplier(value -> ConfigValues.isValidBaseElevationScale(value)
+                        ? Optional.empty()
+                        : Optional.of(Component.translatable("terrain-diffusion-mc.config.terrain.base_elevation_scale.error")))
+                .setSaveConsumer(baseElevationScale::set)
                 .build());
 
         return builder.build();

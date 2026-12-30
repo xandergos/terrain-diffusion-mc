@@ -34,3 +34,10 @@ port = 19801
 # Starts at initial_size x initial_size, expands by 8 each iteration up to max_size x max_size.
 initial_size = 16
 max_size = 128
+
+[terrain]
+# Regional base elevation scale factor (0.1 to 1.0, default 1.0 = unmodified).
+# Lower values pull down broad mountain foothill aprons while keeping local peak relief.
+# Copied into each newly created world's save data without restarting Minecraft.
+# Changing this value later does not alter existing saves; run /td-settings in-game to inspect a world's stored value.
+base_elevation_scale = 1.0

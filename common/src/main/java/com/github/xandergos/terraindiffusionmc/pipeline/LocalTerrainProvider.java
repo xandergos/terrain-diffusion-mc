@@ -191,7 +191,11 @@ public final class LocalTerrainProvider {
     // Singleton state, caches & executor
     // =========================================================================
 
-    private record CacheKey(int i1, int j1, int i2, int j2) {
+    private record CacheKey(int i1, int j1, int i2, int j2, float baseElevationScale) {
+    }
+
+    private static float activeBaseElevationScale() {
+        return WorldScaleManager.getCurrentBaseElevationScale();
     }
 
     private record CacheEntry(HeightmapData data, AtomicLong lastAccessed) {
@@ -412,6 +416,17 @@ public final class LocalTerrainProvider {
      */
     public static PreparedDetailData getPreparedDetailData(
             int nativeI0, int nativeJ0, int nativeH, int nativeW, boolean withClimate, int scale) throws Exception {
+        return getPreparedDetailData(
+                nativeI0, nativeJ0, nativeH, nativeW, withClimate, scale, activeBaseElevationScale());
+    }
+
+    /**
+     * Overload accepting an explicit captured {@code baseElevationScale} so callers such as
+     * {@code ExplorerServer} can tag cached bundles with the exact scale used for inference.
+     */
+    public static PreparedDetailData getPreparedDetailData(
+            int nativeI0, int nativeJ0, int nativeH, int nativeW, boolean withClimate, int scale,
+            float baseElevationScale) throws Exception {
         int clampedScale = Math.max(1, scale);
         int pad = withClimate
                 ? (clampedScale <= 1
@@ -423,7 +438,7 @@ public final class LocalTerrainProvider {
             float[][] out = provider.pipeline.get(
                     nativeI0 - pad, nativeJ0 - pad,
                     nativeI0 + nativeH + pad, nativeJ0 + nativeW + pad,
-                    withClimate);
+                    withClimate, baseElevationScale);
             return TerrainTilePreparer.prepareDetailDataFromNative(
                     nativeI0, nativeJ0, nativeH, nativeW, clampedScale, pad,
                     out[0], out[1], withClimate);
@@ -448,7 +463,9 @@ public final class LocalTerrainProvider {
      *         climate ({@code 5*H*W}, or null)
      */
     public static float[][] getPipelineData(int i1, int j1, int i2, int j2, boolean withClimate) throws Exception {
-        return submitToInferenceThread(() -> getInstance().pipeline.get(i1, j1, i2, j2, withClimate));
+        float baseElevationScale = activeBaseElevationScale();
+        return submitToInferenceThread(
+                () -> getInstance().pipeline.get(i1, j1, i2, j2, withClimate, baseElevationScale));
     }
 
     /**
@@ -662,7 +679,7 @@ public final class LocalTerrainProvider {
      * diffusion inference or model loading.
      */
     public static HeightmapData getCachedHeightmap(int i1, int j1, int i2, int j2) {
-        CacheEntry cached = CACHE.get(new CacheKey(i1, j1, i2, j2));
+        CacheEntry cached = CACHE.get(new CacheKey(i1, j1, i2, j2, activeBaseElevationScale()));
         if (cached != null) {
             cached.lastAccessed.set(CACHE_CLOCK.incrementAndGet());
             return cached.data;
@@ -679,7 +696,8 @@ public final class LocalTerrainProvider {
         int tileShift = Integer.numberOfTrailingZeros(tileSize);
         int blockStartX = (blockX >> tileShift) << tileShift;
         int blockStartZ = (blockZ >> tileShift) << tileShift;
-        return CACHE.containsKey(new CacheKey(blockStartZ, blockStartX, blockStartZ + tileSize, blockStartX + tileSize));
+        return CACHE.containsKey(new CacheKey(
+                blockStartZ, blockStartX, blockStartZ + tileSize, blockStartX + tileSize, activeBaseElevationScale()));
     }
 
     /**
@@ -703,7 +721,8 @@ public final class LocalTerrainProvider {
      * down or the calling thread is interrupted.
      */
     public HeightmapData fetchHeightmap(int i1, int j1, int i2, int j2) {
-        CacheKey key = new CacheKey(i1, j1, i2, j2);
+        float baseElevationScale = activeBaseElevationScale();
+        CacheKey key = new CacheKey(i1, j1, i2, j2, baseElevationScale);
         CacheEntry cached = CACHE.get(key);
         if (cached != null) {
             cached.lastAccessed.set(CACHE_CLOCK.incrementAndGet());
@@ -724,10 +743,11 @@ public final class LocalTerrainProvider {
             return data;
         }
 
-        return genHeightmap(key, i1, j1, i2, j2);
+        return genHeightmap(key, i1, j1, i2, j2, baseElevationScale);
     }
 
-    private HeightmapData genHeightmap(CacheKey key, int i1, int j1, int i2, int j2) {
+    private HeightmapData genHeightmap(
+            CacheKey key, int i1, int j1, int i2, int j2, float baseElevationScale) {
         int scale = WorldScaleManager.getCurrentScale();
         FutureTask<HeightmapData> task = new FutureTask<>(() -> {
             if (SHUTTING_DOWN) {
@@ -736,8 +756,8 @@ public final class LocalTerrainProvider {
             }
             long computedWindowCountBefore = pipeline.getTotalComputedWindowCount();
             HeightmapData data = scale <= 1
-                    ? handle1x(i1, j1, i2, j2)
-                    : handleUpsampled(i1, j1, i2, j2, scale);
+                    ? handle1x(i1, j1, i2, j2, baseElevationScale)
+                    : handleUpsampled(i1, j1, i2, j2, scale, baseElevationScale);
             long newlyComputedWindowCount = pipeline.getTotalComputedWindowCount() - computedWindowCountBefore;
             LOG.info(
                     "Terrain Diffusion ({}) finished generating region {}x{} ({} newly computed windows)",
@@ -807,19 +827,20 @@ public final class LocalTerrainProvider {
     // Pipeline fetch & preparation
     // =========================================================================
 
-    private HeightmapData handle1x(int i1, int j1, int i2, int j2) {
+    private HeightmapData handle1x(int i1, int j1, int i2, int j2, float baseElevationScale) {
         int height = i2 - i1;
         int width = j2 - j1;
         int pad = BIOME_ELEV_PAD;
 
-        float[] elevBiomePaddedFlat = pipeline.get(i1 - pad, j1 - pad, i2 + pad, j2 + pad, false)[0];
-        float[][] out = pipeline.get(i1, j1, i2, j2, true);
+        float[] elevBiomePaddedFlat = pipeline.get(
+                i1 - pad, j1 - pad, i2 + pad, j2 + pad, false, baseElevationScale)[0];
+        float[][] out = pipeline.get(i1, j1, i2, j2, true, baseElevationScale);
         return TerrainTilePreparer.prepare1x(
                 height, width, out[0], out[1],
                 TerrainTilePreparer.toFloorShorts(elevBiomePaddedFlat), pad);
     }
 
-    private HeightmapData handleUpsampled(int i1, int j1, int i2, int j2, int scale) {
+    private HeightmapData handleUpsampled(int i1, int j1, int i2, int j2, int scale, float baseElevationScale) {
         int pad = BIOME_ELEV_PAD;
         int i1n = Math.floorDiv(i1, scale);
         int j1n = Math.floorDiv(j1, scale);
@@ -834,7 +855,7 @@ public final class LocalTerrainProvider {
         int i2p = i2n + nativePad;
         int j2p = j2n + nativePad;
 
-        float[][] out = pipeline.get(i1p, j1p, i2p, j2p, true);
+        float[][] out = pipeline.get(i1p, j1p, i2p, j2p, true, baseElevationScale);
         return TerrainTilePreparer.prepareUpsampled(
                 i1, j1, i2, j2, scale, i1n, j1n, i2p - i1p, j2p - j1p,
                 nativePad, pad, out[0], out[1]);

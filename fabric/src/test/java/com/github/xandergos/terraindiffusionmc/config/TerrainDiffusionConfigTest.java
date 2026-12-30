@@ -25,15 +25,18 @@ class TerrainDiffusionConfigTest {
             assertEquals(ConfigValues.defaults(), TerrainDiffusionConfig.currentValues());
 
             // Persists changes via save().
-            ConfigValues updated = new ConfigValues(InferenceDevice.CPU, false, false, 20202, 512, 24, 96);
+            ConfigValues updated = new ConfigValues(InferenceDevice.CPU, false, false, 20202, 512, 24, 96, 0.6);
             TerrainDiffusionConfig.save(updated);
             assertEquals(updated, TerrainDiffusionConfig.currentValues());
             assertEquals(updated, TomlConfigIO.read(tomlPath));
+            assertEquals(0.6, TerrainDiffusionConfig.baseElevationScale());
 
-            // Reloads saved values from disk.
+            // Reloads saved values from disk without mutating existing TOML files.
+            String beforeReload = Files.readString(tomlPath);
             TerrainDiffusionConfig.applySnapshot(ConfigValues.defaults());
             TerrainDiffusionConfig.reload();
             assertEquals(updated, TerrainDiffusionConfig.currentValues());
+            assertEquals(beforeReload, Files.readString(tomlPath));
 
             // Migrates legacy .properties when TOML is absent.
             Files.delete(tomlPath);
@@ -54,12 +57,13 @@ class TerrainDiffusionConfigTest {
     void appliesSnapshotAndValidatesPowerOfTwo() {
         ConfigValues original = TerrainDiffusionConfig.currentValues();
         try {
-            ConfigValues snapshot = new ConfigValues(InferenceDevice.AUTO, false, false, 19802, 300, 16, 128);
+            ConfigValues snapshot = new ConfigValues(InferenceDevice.AUTO, false, false, 19802, 300, 16, 128, 0.02);
             TerrainDiffusionConfig.applySnapshot(snapshot);
             assertEquals(ConfigValues.DEFAULT_TILE_SIZE, TerrainDiffusionConfig.tileSize());
             assertEquals(19802, TerrainDiffusionConfig.explorerPort());
             assertFalse(TerrainDiffusionConfig.offloadModels());
             assertFalse(TerrainDiffusionConfig.validateModel());
+            assertEquals(ConfigValues.MIN_BASE_ELEVATION_SCALE, TerrainDiffusionConfig.baseElevationScale());
         } finally {
             TerrainDiffusionConfig.applySnapshot(original);
         }

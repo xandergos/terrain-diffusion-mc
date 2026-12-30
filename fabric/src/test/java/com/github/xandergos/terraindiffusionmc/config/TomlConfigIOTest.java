@@ -20,7 +20,8 @@ class TomlConfigIOTest {
                 20000,
                 512,
                 24,
-                256
+                256,
+                0.55
         );
 
         TomlConfigIO.write(tomlPath, custom);
@@ -29,6 +30,7 @@ class TomlConfigIOTest {
         assertTrue(raw.contains("[inference]"));
         assertTrue(raw.contains("[explorer]"));
         assertTrue(raw.contains("[spawn_search]"));
+        assertTrue(raw.contains("[terrain]"));
         assertTrue(raw.indexOf("validate_model") < raw.indexOf("[inference]"),
                 "top-level keys must precede table headers");
 
@@ -57,6 +59,42 @@ class TomlConfigIOTest {
         assertEquals(ConfigValues.DEFAULT_VALIDATE_MODEL, loaded.validateModel());
         assertEquals(ConfigValues.DEFAULT_SPAWN_SEARCH_INITIAL_SIZE, loaded.spawnSearchInitialSize());
         assertEquals(ConfigValues.DEFAULT_SPAWN_SEARCH_MAX_SIZE, loaded.spawnSearchMaxSize());
+        assertEquals(ConfigValues.DEFAULT_BASE_ELEVATION_SCALE, loaded.baseElevationScale());
+    }
+
+    @Test
+    void parsesIntegerClampsOutOfRangeAndRejectsNonFiniteBaseElevationScale(@TempDir Path tempDir) throws Exception {
+        Path tomlPath = tempDir.resolve(TomlConfigIO.FILE_NAME);
+
+        Files.writeString(tomlPath, """
+                [terrain]
+                base_elevation_scale = 1
+                """);
+        assertEquals(1.0, TomlConfigIO.read(tomlPath).baseElevationScale());
+
+        Files.writeString(tomlPath, """
+                [terrain]
+                base_elevation_scale = 0.05
+                """);
+        assertEquals(ConfigValues.MIN_BASE_ELEVATION_SCALE, TomlConfigIO.read(tomlPath).baseElevationScale());
+
+        Files.writeString(tomlPath, """
+                [terrain]
+                base_elevation_scale = 1.5
+                """);
+        assertEquals(ConfigValues.MAX_BASE_ELEVATION_SCALE, TomlConfigIO.read(tomlPath).baseElevationScale());
+
+        Files.writeString(tomlPath, """
+                [terrain]
+                base_elevation_scale = nan
+                """);
+        assertEquals(ConfigValues.DEFAULT_BASE_ELEVATION_SCALE, TomlConfigIO.read(tomlPath).baseElevationScale());
+
+        Files.writeString(tomlPath, """
+                [terrain]
+                base_elevation_scale = inf
+                """);
+        assertEquals(ConfigValues.DEFAULT_BASE_ELEVATION_SCALE, TomlConfigIO.read(tomlPath).baseElevationScale());
     }
 
     @Test
@@ -96,7 +134,7 @@ class TomlConfigIOTest {
         ConfigValues migrated = TomlConfigIO.migrateFromProperties(legacyPath, tomlPath);
         assertTrue(Files.exists(legacyPath), "legacy .properties file must remain untouched");
         assertTrue(Files.exists(tomlPath));
-        assertEquals(new ConfigValues(InferenceDevice.AUTO, false, false, 19999, 128, 32, 192), migrated);
+        assertEquals(new ConfigValues(InferenceDevice.AUTO, false, false, 19999, 128, 32, 192, 1.0), migrated);
         assertEquals(migrated, TomlConfigIO.read(tomlPath));
     }
 
@@ -111,7 +149,8 @@ class TomlConfigIOTest {
                         TomlConfigIO.KEY_EXPLORER_PORT, "21000",
                         TomlConfigIO.KEY_TILE_SIZE, "333",
                         TomlConfigIO.KEY_SPAWN_INITIAL_SIZE, "64",
-                        TomlConfigIO.KEY_SPAWN_MAX_SIZE, "32"
+                        TomlConfigIO.KEY_SPAWN_MAX_SIZE, "32",
+                        TomlConfigIO.KEY_TERRAIN_BASE_ELEVATION_SCALE, "0.45"
                 )
         );
         assertEquals(InferenceDevice.CPU, updated.inferenceDevice());
@@ -121,5 +160,15 @@ class TomlConfigIOTest {
         assertEquals(ConfigValues.DEFAULT_TILE_SIZE, updated.tileSize());
         assertEquals(64, updated.spawnSearchInitialSize());
         assertEquals(64, updated.spawnSearchMaxSize());
+        assertEquals(0.45, updated.baseElevationScale());
+
+        assertEquals(0.1, TomlConfigIO.applyStringOverrides(
+                ConfigValues.defaults(),
+                Map.of(TomlConfigIO.KEY_TERRAIN_BASE_ELEVATION_SCALE, "0.01")
+        ).baseElevationScale());
+        assertEquals(1.0, TomlConfigIO.applyStringOverrides(
+                ConfigValues.defaults(),
+                Map.of(TomlConfigIO.KEY_TERRAIN_BASE_ELEVATION_SCALE, "NaN")
+        ).baseElevationScale());
     }
 }

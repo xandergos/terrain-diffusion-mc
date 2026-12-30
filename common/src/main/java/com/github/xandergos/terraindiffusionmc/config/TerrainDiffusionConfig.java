@@ -125,6 +125,11 @@ public final class TerrainDiffusionConfig {
         return currentValues.tileSize();
     }
 
+    /** Regional base elevation scale factor in [0.1, 1.0] (1.0 = unmodified; copied into new worlds). */
+    public static double baseElevationScale() {
+        return currentValues.baseElevationScale();
+    }
+
     private static Path resolveConfigDir() {
         try {
             return PlatformPaths.configDir();

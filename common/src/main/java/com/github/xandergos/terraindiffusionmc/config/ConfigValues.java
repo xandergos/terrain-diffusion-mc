@@ -10,7 +10,8 @@ public record ConfigValues(
         int explorerPort,
         int tileSize,
         int spawnSearchInitialSize,
-        int spawnSearchMaxSize
+        int spawnSearchMaxSize,
+        double baseElevationScale
 ) {
     public static final InferenceDevice DEFAULT_INFERENCE_DEVICE = InferenceDevice.GPU;
     public static final boolean DEFAULT_OFFLOAD_MODELS = true;
@@ -19,11 +20,14 @@ public record ConfigValues(
     public static final int DEFAULT_TILE_SIZE = 256;
     public static final int DEFAULT_SPAWN_SEARCH_INITIAL_SIZE = 16;
     public static final int DEFAULT_SPAWN_SEARCH_MAX_SIZE = 128;
+    public static final double DEFAULT_BASE_ELEVATION_SCALE = 1.0;
 
     public static final int MIN_PORT = 1;
     public static final int MAX_PORT = 65535;
     public static final int MIN_SPAWN_SEARCH_SIZE = 1;
     public static final int MAX_SPAWN_SEARCH_SIZE = 1024;
+    public static final double MIN_BASE_ELEVATION_SCALE = 0.1;
+    public static final double MAX_BASE_ELEVATION_SCALE = 1.0;
 
     public ConfigValues {
         inferenceDevice = inferenceDevice != null ? inferenceDevice : DEFAULT_INFERENCE_DEVICE;
@@ -38,6 +42,7 @@ public record ConfigValues(
         if (spawnSearchInitialSize > spawnSearchMaxSize) {
             spawnSearchMaxSize = spawnSearchInitialSize;
         }
+        baseElevationScale = clampBaseElevationScale(baseElevationScale);
     }
 
     /**
@@ -51,7 +56,8 @@ public record ConfigValues(
                 DEFAULT_EXPLORER_PORT,
                 DEFAULT_TILE_SIZE,
                 DEFAULT_SPAWN_SEARCH_INITIAL_SIZE,
-                DEFAULT_SPAWN_SEARCH_MAX_SIZE
+                DEFAULT_SPAWN_SEARCH_MAX_SIZE,
+                DEFAULT_BASE_ELEVATION_SCALE
         );
     }
 
@@ -67,6 +73,26 @@ public record ConfigValues(
      */
     public static boolean isValidTileSize(int value) {
         return value > 0 && (value & (value - 1)) == 0;
+    }
+
+    /**
+     * Returns {@code true} if {@code value} is finite and within {@code [0.1, 1.0]}.
+     */
+    public static boolean isValidBaseElevationScale(double value) {
+        return Double.isFinite(value)
+                && value >= MIN_BASE_ELEVATION_SCALE
+                && value <= MAX_BASE_ELEVATION_SCALE;
+    }
+
+    /**
+     * Maps non-finite values to {@link #DEFAULT_BASE_ELEVATION_SCALE} and clamps finite
+     * values to {@code [0.1, 1.0]}.
+     */
+    public static double clampBaseElevationScale(double value) {
+        if (!Double.isFinite(value)) {
+            return DEFAULT_BASE_ELEVATION_SCALE;
+        }
+        return Math.max(MIN_BASE_ELEVATION_SCALE, Math.min(MAX_BASE_ELEVATION_SCALE, value));
     }
 
     private static int clamp(int value, int min, int max) {

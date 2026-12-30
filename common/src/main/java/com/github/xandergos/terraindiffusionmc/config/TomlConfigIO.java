@@ -35,6 +35,7 @@ public final class TomlConfigIO {
     public static final String KEY_EXPLORER_PORT = "explorer.port";
     public static final String KEY_SPAWN_INITIAL_SIZE = "spawn_search.initial_size";
     public static final String KEY_SPAWN_MAX_SIZE = "spawn_search.max_size";
+    public static final String KEY_TERRAIN_BASE_ELEVATION_SCALE = "terrain.base_elevation_scale";
 
     private TomlConfigIO() {
     }
@@ -144,6 +145,7 @@ public final class TomlConfigIO {
         int tileSize = base.tileSize();
         int spawnInitial = base.spawnSearchInitialSize();
         int spawnMax = base.spawnSearchMaxSize();
+        double baseElevationScale = base.baseElevationScale();
 
         for (Map.Entry<String, String> entry : overrides.entrySet()) {
             String key = entry.getKey();
@@ -166,10 +168,16 @@ public final class TomlConfigIO {
                 }
                 case KEY_SPAWN_INITIAL_SIZE -> spawnInitial = parseInt(key, value, spawnInitial);
                 case KEY_SPAWN_MAX_SIZE -> spawnMax = parseInt(key, value, spawnMax);
+                case KEY_TERRAIN_BASE_ELEVATION_SCALE -> {
+                    double parsed = parseDouble(key, value, ConfigValues.DEFAULT_BASE_ELEVATION_SCALE);
+                    baseElevationScale = clampAndWarnBaseElevationScale(parsed);
+                }
                 default -> LOG.warn("Ignoring unknown config override key: {}", key);
             }
         }
-        return new ConfigValues(device, offloadModels, validateModel, explorerPort, tileSize, spawnInitial, spawnMax);
+        return new ConfigValues(
+                device, offloadModels, validateModel, explorerPort, tileSize,
+                spawnInitial, spawnMax, baseElevationScale);
     }
 
     private static CommentedFileConfig open(Path tomlPath) {
@@ -196,7 +204,11 @@ public final class TomlConfigIO {
         }
         int spawnInitial = readInt(config, KEY_SPAWN_INITIAL_SIZE, ConfigValues.DEFAULT_SPAWN_SEARCH_INITIAL_SIZE);
         int spawnMax = readInt(config, KEY_SPAWN_MAX_SIZE, ConfigValues.DEFAULT_SPAWN_SEARCH_MAX_SIZE);
-        return new ConfigValues(device, offloadModels, validateModel, explorerPort, tileSize, spawnInitial, spawnMax);
+        double rawScale = readDouble(config, KEY_TERRAIN_BASE_ELEVATION_SCALE, ConfigValues.DEFAULT_BASE_ELEVATION_SCALE);
+        double baseElevationScale = clampAndWarnBaseElevationScale(rawScale);
+        return new ConfigValues(
+                device, offloadModels, validateModel, explorerPort, tileSize,
+                spawnInitial, spawnMax, baseElevationScale);
     }
 
     private static void applyToConfig(Config config, ConfigValues values) {
@@ -207,6 +219,7 @@ public final class TomlConfigIO {
         config.set(KEY_EXPLORER_PORT, values.explorerPort());
         config.set(KEY_SPAWN_INITIAL_SIZE, values.spawnSearchInitialSize());
         config.set(KEY_SPAWN_MAX_SIZE, values.spawnSearchMaxSize());
+        config.set(KEY_TERRAIN_BASE_ELEVATION_SCALE, values.baseElevationScale());
     }
 
     private static ConfigValues fromProperties(Properties props) {
@@ -227,7 +240,9 @@ public final class TomlConfigIO {
                 ConfigValues.DEFAULT_SPAWN_SEARCH_INITIAL_SIZE);
         int spawnMax = parseInt(KEY_SPAWN_MAX_SIZE, props.getProperty(KEY_SPAWN_MAX_SIZE),
                 ConfigValues.DEFAULT_SPAWN_SEARCH_MAX_SIZE);
-        return new ConfigValues(device, offloadModels, validateModel, explorerPort, tileSize, spawnInitial, spawnMax);
+        return new ConfigValues(
+                device, offloadModels, validateModel, explorerPort, tileSize,
+                spawnInitial, spawnMax, ConfigValues.DEFAULT_BASE_ELEVATION_SCALE);
     }
 
     private static InferenceDevice readDevice(Config config, String key, InferenceDevice defaultValue) {
@@ -292,5 +307,38 @@ public final class TomlConfigIO {
             LOG.warn("Invalid int for {}: '{}', using {}", key, raw, defaultValue);
             return defaultValue;
         }
+    }
+
+    private static double readDouble(Config config, String key, double defaultValue) {
+        Object raw = config.get(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Number number) {
+            return number.doubleValue();
+        }
+        return parseDouble(key, raw.toString(), defaultValue);
+    }
+
+    private static double parseDouble(String key, String raw, double defaultValue) {
+        if (raw == null || raw.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            LOG.warn("Invalid double for {}: '{}', using default {}", key, raw, defaultValue);
+            return defaultValue;
+        }
+    }
+
+    private static double clampAndWarnBaseElevationScale(double value) {
+        if (!ConfigValues.isValidBaseElevationScale(value)) {
+            double clamped = ConfigValues.clampBaseElevationScale(value);
+            LOG.warn("Out-of-range {}: {}, clamping to {}",
+                    KEY_TERRAIN_BASE_ELEVATION_SCALE, value, clamped);
+            return clamped;
+        }
+        return value;
     }
 }

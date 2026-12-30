@@ -15,6 +15,7 @@
   "terrain-diffusion-mc.config.category.inference": "Inference",
   "terrain-diffusion-mc.config.category.explorer": "Explorer",
   "terrain-diffusion-mc.config.category.spawn_search": "Spawn Search",
+  "terrain-diffusion-mc.config.category.terrain": "Terrain",
 
   "terrain-diffusion-mc.config.validate_model": "Validate Model Checksums",
   "terrain-diffusion-mc.config.validate_model.tooltip": "Validate SHA-256 for pre-existing files in terrain-diffusion-models. Disable to allow custom user-provided models without hash checks.",
@@ -42,5 +43,11 @@
   "terrain-diffusion-mc.config.spawn_search.initial_size": "Initial Search Size",
   "terrain-diffusion-mc.config.spawn_search.initial_size.tooltip": "Initial NxN coarse-pixel region size centered at (0, 0).",
   "terrain-diffusion-mc.config.spawn_search.max_size": "Maximum Search Size",
-  "terrain-diffusion-mc.config.spawn_search.max_size.tooltip": "Maximum NxN coarse-pixel region size before falling back to (0, 64, 0)."
+  "terrain-diffusion-mc.config.spawn_search.max_size.tooltip": "Maximum NxN coarse-pixel region size before falling back to (0, 64, 0).",
+
+  "terrain-diffusion-mc.config.terrain": "Terrain",
+  "terrain-diffusion-mc.config.terrain.tooltip": "Elevation shaping defaults copied into newly created Terrain Diffusion worlds.",
+  "terrain-diffusion-mc.config.terrain.base_elevation_scale": "Base Elevation Scale",
+  "terrain-diffusion-mc.config.terrain.base_elevation_scale.tooltip": "Scales broad regional foothill elevation (0.1 to 1.0; 1.0 = unmodified) while keeping local peak relief. Saved per new world without restarting; existing worlds keep their original value (check with /td-settings).",
+  "terrain-diffusion-mc.config.terrain.base_elevation_scale.error": "Base elevation scale must be a finite number between 0.1 and 1.0."
 }

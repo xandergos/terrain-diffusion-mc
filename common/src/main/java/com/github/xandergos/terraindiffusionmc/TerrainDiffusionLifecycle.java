@@ -1,5 +1,6 @@
 package com.github.xandergos.terraindiffusionmc;
 
+import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import com.github.xandergos.terraindiffusionmc.explorer.ExplorerServer;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.platform.PlatformPaths;
@@ -25,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.Locale;
 
 /**
  * Loader-neutral lifecycle and command logic for terrain-diffusion-mc.
@@ -117,6 +119,12 @@ public final class TerrainDiffusionLifecycle {
         if (world.dimension() == Level.OVERWORLD) {
             LocalTerrainProvider.resetShutdown();
             WorldScaleManager.initializeForWorld(world);
+            LOG.info(
+                    "Loaded Overworld terrain settings: seed={}, scale={}, base_elevation_scale={} (global default={})",
+                    world.getSeed(),
+                    WorldScaleManager.getCurrentScale(),
+                    WorldScaleManager.getCurrentBaseElevationScale(),
+                    TerrainDiffusionConfig.baseElevationScale());
             LocalTerrainProvider.init(world.getSeed());
             if (world.getChunkSource().getGenerator().getBiomeSource() instanceof TerrainDiffusionBiomeSource tdbs) {
                 ExplorerServer.setBiomeSource(tdbs);
@@ -130,6 +138,7 @@ public final class TerrainDiffusionLifecycle {
     public static void onServerStopping() {
         LocalTerrainProvider.beginShutdown();
         LocalTerrainProvider.clearCache();
+        WorldScaleManager.resetWorldBaseElevationScale();
         ExplorerServer.setBiomeSource(null);
         ExplorerServer.stop();
     }
@@ -139,6 +148,19 @@ public final class TerrainDiffusionLifecycle {
      */
     public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("td-explore").executes(TerrainDiffusionLifecycle::executeExplore));
+        dispatcher.register(Commands.literal("td-settings").executes(TerrainDiffusionLifecycle::executeSettings));
+    }
+
+    private static int executeSettings(CommandContext<CommandSourceStack> ctx) {
+        int scale = WorldScaleManager.getCurrentScale();
+        float worldElevScale = WorldScaleManager.getCurrentBaseElevationScale();
+        double globalElevScale = TerrainDiffusionConfig.baseElevationScale();
+        String msg = String.format(
+                Locale.ROOT,
+                "Terrain Diffusion world settings: scale=%d, base_elevation_scale=%.2f (global default for new worlds: %.2f)",
+                scale, worldElevScale, globalElevScale);
+        ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+        return 1;
     }
 
     private static int executeExplore(CommandContext<CommandSourceStack> ctx) {

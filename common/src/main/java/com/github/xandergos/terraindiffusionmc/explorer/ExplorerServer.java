@@ -173,6 +173,7 @@ public final class ExplorerServer {
     private static final class DetailBundle {
         final long seed;
         final int scale;
+        final float baseElevationScale;
         final int centerI;
         final int centerJ;
         final int size;
@@ -191,13 +192,14 @@ public final class ExplorerServer {
         final float[] mcDepth;
         final float[] mcWeird;
 
-        DetailBundle(long seed, int scale, int centerI, int centerJ, int size, Integer yOverride,
-                float[] elevFlat, float[] climate, boolean hasMc,
+        DetailBundle(long seed, int scale, float baseElevationScale, int centerI, int centerJ, int size,
+                Integer yOverride, float[] elevFlat, float[] climate, boolean hasMc,
                 short[] surfaceY, short[] biomeIdx, String[] palette, int[] biomeCounts,
                 float[] mcTemp, float[] mcHumid, float[] mcCont,
                 float[] mcErosion, float[] mcDepth, float[] mcWeird) {
             this.seed = seed;
             this.scale = scale;
+            this.baseElevationScale = baseElevationScale;
             this.centerI = centerI;
             this.centerJ = centerJ;
             this.size = size;
@@ -217,8 +219,9 @@ public final class ExplorerServer {
             this.mcWeird = mcWeird;
         }
 
-        boolean matches(long s, int sc, int ci, int cj, int sz, Integer yOvr) {
-            return seed == s && scale == sc && centerI == ci && centerJ == cj && size == sz
+        boolean matches(long s, int sc, float baseElevScale, int ci, int cj, int sz, Integer yOvr) {
+            return seed == s && scale == sc && Float.compare(baseElevationScale, baseElevScale) == 0
+                    && centerI == ci && centerJ == cj && size == sz
                     && java.util.Objects.equals(yOverride, yOvr);
         }
     }
@@ -303,6 +306,8 @@ public final class ExplorerServer {
             resp.put("native_resolution", NATIVE_RESOLUTION);
             resp.put("scale", WorldScaleManager.getCurrentScale());
             resp.put("scale_editable", SCALE_EDITABLE);
+            resp.put("base_elevation_scale", WorldScaleManager.getCurrentBaseElevationScale());
+            resp.put("global_base_elevation_scale", TerrainDiffusionConfig.baseElevationScale());
             resp.put("coarse_only", LocalTerrainProvider.isCoarseOnly());
             resp.put("biome_available", BIOME_SOURCE != null);
             sendJson(ex, 200, resp);
@@ -1032,11 +1037,12 @@ public final class ExplorerServer {
             boolean needClimate, Integer yOverride) throws Exception {
         long seed = LocalTerrainProvider.getSeed();
         int scale = WorldScaleManager.getCurrentScale();
+        float baseElevationScale = WorldScaleManager.getCurrentBaseElevationScale();
         int centerI = ci * 256 + panI;
         int centerJ = cj * 256 + panJ;
 
         DetailBundle cached = DETAIL_CACHE;
-        if (cached != null && cached.matches(seed, scale, centerI, centerJ, detailSize, yOverride)) {
+        if (cached != null && cached.matches(seed, scale, baseElevationScale, centerI, centerJ, detailSize, yOverride)) {
             if ((!needClimate || cached.climate != null) && (BIOME_SOURCE == null || cached.hasMc || !needClimate)) {
                 return cached;
             }
@@ -1047,7 +1053,7 @@ public final class ExplorerServer {
         int j0 = centerJ - half;
         boolean fetchClimate = needClimate;
         LocalTerrainProvider.PreparedDetailData prepared = LocalTerrainProvider.getPreparedDetailData(
-                i0, j0, detailSize, detailSize, fetchClimate, scale);
+                i0, j0, detailSize, detailSize, fetchClimate, scale, baseElevationScale);
         float[] elevFlat = prepared.rawElev;
         float[] climate = prepared.rawClimate;
 
@@ -1114,7 +1120,8 @@ public final class ExplorerServer {
                 biomeCounts[i] = countsList.get(i);
         }
 
-        DetailBundle bundle = new DetailBundle(seed, scale, centerI, centerJ, detailSize, yOverride,
+        DetailBundle bundle = new DetailBundle(
+                seed, scale, baseElevationScale, centerI, centerJ, detailSize, yOverride,
                 elevFlat, climate, hasMc, surfaceY, biomeIdx, palette, biomeCounts,
                 mcTemp, mcHumid, mcCont, mcErosion, mcDepth, mcWeird);
         DETAIL_CACHE = bundle;

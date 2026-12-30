@@ -7,6 +7,8 @@ This is fork of [Terrain Diffusion MC](https://github.com/xandergos/terrain-diff
 1. Adds support for generation of 50 vanilla overworld biomes in Minecraft version 1.21.1 by default (excluding rivers and mushroom fields), as well as compatibility for **datapacks** that modify biomes and/or add entirely new ones to the overworld. This is accomplished by rewriting the `TerrainDiffusionBiomeSource` class to add a full set of translation rules + biome location tooling.
 2. Updates the ONNX runtime to version 1.32.0, which leads to ~3-4x boosts on terrain inference times, increases CoreML node coverage 90.8–94.2%, and removes the subgraph usage causing `Context leak detected, CoreAnalytics returned false` log spam on macOS.
 3. Adds support for locating biomes and structures (using only coarse inference to generate new tiles).
+4. Adds a new transformation to the base pipeline-output elevation to increase the prominence of high-frequency terrain relief (mountains, valleys) versus the coarse elevation base it sits on: the elevation `m` output by the pipeline is converted to a mixture of `m` and the relief residual (`m` - `m_coarse`, where `m_coarse` is the coarse elevation bilinearly interpolated over the native pixel range). With this transformation, most mountains no longer lie upon 250+-block massifs which obscure their visibility and decrease playability by forcing players to traverse large vertical distances *before* even reaching mountainous terrain.
+   1. As part of this transformation, when elevation noise was added to steep slopes at `scale >= 2` in `addElevationNoise`, the output elevation is now floored at 0m to prevent that elevation noise from making low terrain into an inland pond.
 
 ## Building from Source
 

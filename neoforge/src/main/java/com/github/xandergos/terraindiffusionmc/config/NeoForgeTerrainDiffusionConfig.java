@@ -16,6 +16,7 @@ public final class NeoForgeTerrainDiffusionConfig {
     public static final ModConfigSpec.IntValue EXPLORER_PORT;
     public static final ModConfigSpec.IntValue SPAWN_SEARCH_INITIAL_SIZE;
     public static final ModConfigSpec.IntValue SPAWN_SEARCH_MAX_SIZE;
+    public static final ModConfigSpec.DoubleValue BASE_ELEVATION_SCALE;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -109,6 +110,27 @@ public final class NeoForgeTerrainDiffusionConfig {
 
         builder.pop();
 
+        builder.comment("Elevation shaping defaults copied into newly created Terrain Diffusion worlds.")
+                .translation("terrain-diffusion-mc.config.terrain")
+                .push("terrain");
+
+        BASE_ELEVATION_SCALE = builder
+                .comment(
+                        "Regional base elevation scale factor (0.1 to 1.0, default 1.0 = unmodified).",
+                        "Lower values pull down broad mountain foothill aprons while keeping local peak relief.",
+                        "Copied into each newly created world's save data without restarting Minecraft.",
+                        "Changing this value later does not alter existing saves; run /td-settings in-game to inspect a world's stored value."
+                )
+                .translation("terrain-diffusion-mc.config.terrain.base_elevation_scale")
+                .defineInRange(
+                        "base_elevation_scale",
+                        ConfigValues.DEFAULT_BASE_ELEVATION_SCALE,
+                        ConfigValues.MIN_BASE_ELEVATION_SCALE,
+                        ConfigValues.MAX_BASE_ELEVATION_SCALE
+                );
+
+        builder.pop();
+
         SPEC = builder.build();
     }
 
@@ -129,7 +151,8 @@ public final class NeoForgeTerrainDiffusionConfig {
                 EXPLORER_PORT.get(),
                 tileSize,
                 SPAWN_SEARCH_INITIAL_SIZE.get(),
-                SPAWN_SEARCH_MAX_SIZE.get()
+                SPAWN_SEARCH_MAX_SIZE.get(),
+                BASE_ELEVATION_SCALE.get()
         );
     }
 

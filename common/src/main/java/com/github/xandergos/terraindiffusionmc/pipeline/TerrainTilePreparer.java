@@ -327,12 +327,16 @@ final class TerrainTilePreparer {
                 }
                 float sf = Math.min(1f, slopeGradient[idx] / normFactor);
                 sf = sf * sf * (float) Math.sqrt(sf);
+                // Smoothly taper slope detail noise toward zero near sea level so dry steep
+                // valley bases keep continuous drainage slopes without flooding below 0 m.
+                float elevFade = Math.min(1f, e / (ampC + ampF));
+                sf *= elevFade;
 
                 float nx = j1 + c;
                 float ny = i1 + r;
-                elevOut[idx] = e
+                elevOut[idx] = Math.max(0f, e
                         + ELEV_NOISE_COARSE.GetNoise(nx, ny) * ampC * sf
-                        + ELEV_NOISE_FINE.GetNoise(nx, ny) * ampF * sf;
+                        + ELEV_NOISE_FINE.GetNoise(nx, ny) * ampF * sf);
             }
         }
         return elevOut;

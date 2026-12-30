@@ -1,5 +1,6 @@
 package com.github.xandergos.terraindiffusionmc.world;
 
+import com.github.xandergos.terraindiffusionmc.config.ConfigValues;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.HolderLookup;
@@ -18,22 +19,39 @@ public final class WorldScaleSettingsState extends SavedData {
             Codec.INT.optionalFieldOf("scale", WorldScaleManager.DEFAULT_SCALE)
                     .forGetter(WorldScaleSettingsState::getScale),
             Codec.BOOL.optionalFieldOf("explicit_scale", false)
-                    .forGetter(WorldScaleSettingsState::hasExplicitScale)
+                    .forGetter(WorldScaleSettingsState::hasExplicitScale),
+            Codec.DOUBLE.optionalFieldOf("base_elevation_scale", ConfigValues.DEFAULT_BASE_ELEVATION_SCALE)
+                    .forGetter(WorldScaleSettingsState::getBaseElevationScale),
+            Codec.BOOL.optionalFieldOf("explicit_base_elevation_scale", false)
+                    .forGetter(WorldScaleSettingsState::hasExplicitBaseElevationScale)
     ).apply(instance, WorldScaleSettingsState::new));
 
     private int scale;
     private boolean explicitScale;
+    private double baseElevationScale;
+    private boolean explicitBaseElevationScale;
 
     /**
-     * Creates a default state for worlds that do not yet have saved terrain diffusion settings.
+     * Creates a state from persisted or default values.
      */
-    private WorldScaleSettingsState(int configuredScale, boolean hasExplicitScale) {
+    private WorldScaleSettingsState(
+            int configuredScale,
+            boolean hasExplicitScale,
+            double configuredBaseElevationScale,
+            boolean hasExplicitBaseElevationScale) {
         this.scale = WorldScaleManager.clampScale(configuredScale);
         this.explicitScale = hasExplicitScale;
+        this.baseElevationScale = ConfigValues.clampBaseElevationScale(configuredBaseElevationScale);
+        this.explicitBaseElevationScale = hasExplicitBaseElevationScale;
     }
 
     public static WorldScaleSettingsState createDefault() {
-        return new WorldScaleSettingsState(WorldScaleManager.DEFAULT_SCALE, false);
+        return new WorldScaleSettingsState(
+                WorldScaleManager.DEFAULT_SCALE,
+                false,
+                ConfigValues.DEFAULT_BASE_ELEVATION_SCALE,
+                false
+        );
     }
 
     /**
@@ -82,6 +100,29 @@ public final class WorldScaleSettingsState extends SavedData {
     public void setScale(int configuredScale) {
         this.scale = WorldScaleManager.clampScale(configuredScale);
         this.explicitScale = true;
+        setDirty();
+    }
+
+    /**
+     * Returns the currently persisted regional base elevation scale for this world.
+     */
+    public double getBaseElevationScale() {
+        return baseElevationScale;
+    }
+
+    /**
+     * Returns whether this world has an explicitly persisted base elevation scale.
+     */
+    public boolean hasExplicitBaseElevationScale() {
+        return explicitBaseElevationScale;
+    }
+
+    /**
+     * Persists the regional base elevation scale for this world and marks the state dirty.
+     */
+    public void setBaseElevationScale(double configuredBaseElevationScale) {
+        this.baseElevationScale = ConfigValues.clampBaseElevationScale(configuredBaseElevationScale);
+        this.explicitBaseElevationScale = true;
         setDirty();
     }
 }
