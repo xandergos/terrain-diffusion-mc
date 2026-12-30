@@ -29,12 +29,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
 
 /**
  * Ensures model assets exist locally and match the expected SHA-256 hashes.
  *
- * <p>Assets are downloaded from a pinned Hugging Face commit into the game directory:
+ * <p>
+ * Assets are downloaded from a pinned Hugging Face commit into the game
+ * directory:
  * {@code .minecraft/terrain-diffusion-models}.
  */
 public final class ModelAssetManager {
@@ -43,9 +45,13 @@ public final class ModelAssetManager {
     private static final long PROGRESS_LOG_THRESHOLD_BYTES = 100L * 1024L * 1024L;
     private static final Path MODEL_DIRECTORY = PlatformPaths.gameDir()
             .resolve("terrain-diffusion-models");
-    private static final AtomicBoolean READY = new AtomicBoolean(false);
+    private static final Set<String> METADATA_ASSETS = Set.of("pipeline_data.json", "world_pipeline_config.json");
+    private static final Set<String> COARSE_ASSETS = Set.of(
+            "coarse_model.onnx", "pipeline_data.json", "world_pipeline_config.json");
+    private static volatile AssetScope readyScope;
     private static final Gson GSON = new Gson();
-    private static final Type MANIFEST_TYPE = new TypeToken<ModelAssetManifest>() {}.getType();
+    private static final Type MANIFEST_TYPE = new TypeToken<ModelAssetManifest>() {
+    }.getType();
 
     private ModelAssetManager() {
     }
@@ -54,32 +60,68 @@ public final class ModelAssetManager {
      * Ensures all required assets are present and verified.
      */
     public static void ensureAssetsReady() {
-        if (READY.get()) {
+        ensureAssetsReady(AssetScope.ALL);
+    }
+
+    static void ensureMetadataReady() {
+        ensureAssetsReady(AssetScope.METADATA);
+    }
+
+    static void ensureCoarseAssetsReady() {
+        ensureAssetsReady(AssetScope.COARSE);
+    }
+
+    private static void ensureAssetsReady(AssetScope scope) {
+        if (readyScope != null && readyScope.ordinal() >= scope.ordinal()) {
             return;
         }
         synchronized (ModelAssetManager.class) {
-            if (READY.get()) {
+            if (readyScope != null && readyScope.ordinal() >= scope.ordinal()) {
                 return;
             }
             try {
                 Files.createDirectories(MODEL_DIRECTORY);
+                if (Boolean.getBoolean("terraindiffusion.localModelsOnly")) {
+                    for (String fileName : METADATA_ASSETS) {
+                        Path metadataPath = MODEL_DIRECTORY.resolve(fileName);
+                        if (!Files.isRegularFile(metadataPath)) {
+                            throw new IllegalStateException("Missing local model metadata: " + metadataPath);
+                        }
+                    }
+
+                    LOG.info("Using local model directory without manifest check: {}", MODEL_DIRECTORY);
+                    readyScope = scope;
+                    return;
+                }
                 ModelAssetManifest manifest = loadManifest();
                 String offlineHelpUrl = buildOfflineHelpUrl(manifest);
                 boolean shouldValidatePreExistingModels = TerrainDiffusionConfig.validateModel();
                 LOG.info("Preparing terrain diffusion model assets in {}", MODEL_DIRECTORY);
                 for (Map.Entry<String, ManifestAsset> assetEntry : manifest.assets.entrySet()) {
                     String fileName = assetEntry.getKey();
+                    if (!scope.includes(fileName)) {
+                        continue;
+                    }
                     ManifestAsset assetMetadata = assetEntry.getValue();
                     Path localAssetPath = MODEL_DIRECTORY.resolve(fileName);
-                    ensureSingleAsset(localAssetPath, assetMetadata, manifest.revision, offlineHelpUrl, shouldValidatePreExistingModels);
+                    ensureSingleAsset(localAssetPath, assetMetadata, manifest.revision, offlineHelpUrl,
+                            shouldValidatePreExistingModels);
                 }
                 LOG.info("Terrain diffusion model assets ready");
-                READY.set(true);
+                readyScope = scope;
             } catch (RuntimeException runtimeException) {
                 throw runtimeException;
             } catch (Exception exception) {
                 throw new IllegalStateException("Failed to prepare terrain diffusion model assets", exception);
             }
+        }
+    }
+
+    private enum AssetScope {
+        METADATA, COARSE, ALL;
+
+        boolean includes(String fileName) {
+            return this == ALL || (this == COARSE ? COARSE_ASSETS : METADATA_ASSETS).contains(fileName);
         }
     }
 
@@ -95,8 +137,7 @@ public final class ModelAssetManager {
             ManifestAsset assetMetadata,
             String revision,
             String offlineHelpUrl,
-            boolean shouldValidatePreExistingModels
-    ) throws IOException, InterruptedException {
+            boolean shouldValidatePreExistingModels) throws IOException, InterruptedException {
         if (Files.exists(localAssetPath)) {
             if (!shouldValidatePreExistingModels) {
                 LOG.info("Using pre-existing model asset '{}' without SHA validation (validate_model=false)",
@@ -114,7 +155,8 @@ public final class ModelAssetManager {
         downloadAndVerifyAsset(localAssetPath, assetMetadata, revision, offlineHelpUrl);
     }
 
-    private static void downloadAndVerifyAsset(Path localAssetPath, ManifestAsset assetMetadata, String revision, String offlineHelpUrl) throws IOException, InterruptedException {
+    private static void downloadAndVerifyAsset(Path localAssetPath, ManifestAsset assetMetadata, String revision,
+            String offlineHelpUrl) throws IOException, InterruptedException {
         Path temporaryAssetPath = localAssetPath.resolveSibling(localAssetPath.getFileName() + ".tmp");
         HttpClient httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
         HttpRequest request = HttpRequest.newBuilder(URI.create(assetMetadata.url)).GET().build();
@@ -125,12 +167,14 @@ public final class ModelAssetManager {
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             int statusCode = response.statusCode();
             if (statusCode < HttpURLConnection.HTTP_OK || statusCode >= HttpURLConnection.HTTP_MULT_CHOICE) {
-                throw new IllegalStateException("Failed to download model asset from " + assetMetadata.url + " (HTTP " + statusCode + ")");
+                throw new IllegalStateException(
+                        "Failed to download model asset from " + assetMetadata.url + " (HTTP " + statusCode + ")");
             }
 
             try (InputStream responseStream = response.body();
-                 OutputStream fileOutputStream = Files.newOutputStream(temporaryAssetPath)) {
-                copyWithProgress(responseStream, fileOutputStream, localAssetPath.getFileName().toString(), assetMetadata.sizeBytes);
+                    OutputStream fileOutputStream = Files.newOutputStream(temporaryAssetPath)) {
+                copyWithProgress(responseStream, fileOutputStream, localAssetPath.getFileName().toString(),
+                        assetMetadata.sizeBytes);
             }
 
             String downloadedHash = sha256Hex(temporaryAssetPath);
@@ -139,7 +183,8 @@ public final class ModelAssetManager {
                 throw new IllegalStateException("SHA-256 mismatch for " + localAssetPath.getFileName()
                         + ". Expected " + assetMetadata.sha256 + " but got " + downloadedHash);
             }
-            Files.move(temporaryAssetPath, localAssetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(temporaryAssetPath, localAssetPath, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
             LOG.info("Downloaded and verified model asset '{}'", localAssetPath.getFileName());
         } catch (Exception exception) {
             Files.deleteIfExists(temporaryAssetPath);
@@ -156,7 +201,8 @@ public final class ModelAssetManager {
             if (exception instanceof InterruptedException interruptedException) {
                 throw interruptedException;
             }
-            throw new IllegalStateException("Failed downloading model asset: " + localAssetPath.getFileName(), exception);
+            throw new IllegalStateException("Failed downloading model asset: " + localAssetPath.getFileName(),
+                    exception);
         }
     }
 
@@ -175,14 +221,17 @@ public final class ModelAssetManager {
 
     private static ModelAssetManifest loadManifest() {
         try (InputStream manifestStream = ModelAssetManager.class.getResourceAsStream(MANIFEST_RESOURCE_PATH);
-             InputStreamReader manifestReader = new InputStreamReader(Objects.requireNonNull(manifestStream), StandardCharsets.UTF_8)) {
+                InputStreamReader manifestReader = new InputStreamReader(Objects.requireNonNull(manifestStream),
+                        StandardCharsets.UTF_8)) {
             ModelAssetManifest modelAssetManifest = GSON.fromJson(manifestReader, MANIFEST_TYPE);
-            if (modelAssetManifest == null || modelAssetManifest.assets == null || modelAssetManifest.assets.isEmpty()) {
+            if (modelAssetManifest == null || modelAssetManifest.assets == null
+                    || modelAssetManifest.assets.isEmpty()) {
                 throw new IllegalStateException("Model asset manifest is empty: " + MANIFEST_RESOURCE_PATH);
             }
             return modelAssetManifest;
         } catch (Exception exception) {
-            throw new IllegalStateException("Failed to load model asset manifest from " + MANIFEST_RESOURCE_PATH, exception);
+            throw new IllegalStateException("Failed to load model asset manifest from " + MANIFEST_RESOURCE_PATH,
+                    exception);
         }
     }
 
@@ -194,8 +243,7 @@ public final class ModelAssetManager {
             InputStream responseStream,
             OutputStream fileOutputStream,
             String fileName,
-            long expectedSizeBytes
-    ) throws IOException {
+            long expectedSizeBytes) throws IOException {
         boolean shouldLogProgress = expectedSizeBytes >= PROGRESS_LOG_THRESHOLD_BYTES;
         byte[] copyBuffer = new byte[256 * 1024];
         long downloadedBytes = 0L;
@@ -225,7 +273,7 @@ public final class ModelAssetManager {
     private static String sha256Hex(Path localFilePath) throws IOException {
         MessageDigest messageDigest = createSha256Digest();
         try (InputStream fileStream = Files.newInputStream(localFilePath);
-             DigestInputStream digestInputStream = new DigestInputStream(fileStream, messageDigest)) {
+                DigestInputStream digestInputStream = new DigestInputStream(fileStream, messageDigest)) {
             byte[] readBuffer = new byte[64 * 1024];
             while (digestInputStream.read(readBuffer) != -1) {
                 // Streaming digest update happens inside DigestInputStream.

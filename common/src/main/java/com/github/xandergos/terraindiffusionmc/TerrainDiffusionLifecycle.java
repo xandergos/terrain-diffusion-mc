@@ -1,5 +1,6 @@
 package com.github.xandergos.terraindiffusionmc;
 
+import com.github.xandergos.terraindiffusionmc.config.TerrainDiffusionConfig;
 import com.github.xandergos.terraindiffusionmc.explorer.ExplorerServer;
 import com.github.xandergos.terraindiffusionmc.pipeline.LocalTerrainProvider;
 import com.github.xandergos.terraindiffusionmc.platform.PlatformPaths;
@@ -25,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.Locale;
 
 /**
  * Loader-neutral lifecycle and command logic for terrain-diffusion-mc.
@@ -32,7 +34,8 @@ import java.nio.file.Path;
 public final class TerrainDiffusionLifecycle {
     public static final String MOD_ID = "terrain-diffusion-mc";
     private static final Logger LOG = LoggerFactory.getLogger(TerrainDiffusionLifecycle.class);
-    public static final ResourceLocation TERRAIN_DIFFUSION_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "terrain_diffusion");
+    public static final ResourceLocation TERRAIN_DIFFUSION_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID,
+            "terrain_diffusion");
     private static boolean initialized;
 
     private TerrainDiffusionLifecycle() {
@@ -48,6 +51,8 @@ public final class TerrainDiffusionLifecycle {
 
     /**
      * Runs common mod initialization once per loader.
+     * Downloads for diffusion models occur at this step, but only if system
+     * property `skipModelInit` is `false`.
      */
     public static synchronized void initialize() {
         if (initialized) {
@@ -55,20 +60,26 @@ public final class TerrainDiffusionLifecycle {
         }
         initialized = true;
 
+        if (Boolean.getBoolean("terraindiffusion.skipModelInit")) {
+            LOG.info("Skipping terrain-diffusion model asset download/load (terraindiffusion.skipModelInit=true)");
+            return;
+        }
+
         ModelAssetManager.ensureAssetsReady();
         PipelineModels.load();
     }
 
-
     /**
-     * Registers the common biome source codec through the active loader's registry hook.
+     * Registers the common biome source codec through the active loader's registry
+     * hook.
      */
     public static void registerBiomeSourceCodecs(CodecRegistrar<MapCodec<? extends BiomeSource>> registrar) {
         registrar.register(TERRAIN_DIFFUSION_ID, TerrainDiffusionBiomeSource.CODEC);
     }
 
     /**
-     * Registers the common density function codec through the active loader's registry hook.
+     * Registers the common density function codec through the active loader's
+     * registry hook.
      */
     public static void registerDensityFunctionCodecs(CodecRegistrar<MapCodec<? extends DensityFunction>> registrar) {
         registrar.register(TERRAIN_DIFFUSION_ID, TerrainDiffusionDensityFunction.CODEC);
@@ -80,10 +91,25 @@ public final class TerrainDiffusionLifecycle {
     }
 
     /**
+     * Called at the head of {@code MinecraftServer.createLevels}, before
+     * {@code onWorldLoad}, {@code SpawnSelector}, and spawn-area preparation run.
+     */
+    public static void onServerLevelsCreating() {
+        LocalTerrainProvider.resetShutdown();
+        LocalTerrainProvider.clearCache();
+    }
+
+    /**
      * Called by each loader when the server is starting.
+     *
+     * <p>
+     * On NeoForge, {@code ServerStartingEvent} fires after {@code loadLevel()}
+     * finishes spawn selection and spawn-area preparation, so stale caches are
+     * cleared in {@link #onServerLevelsCreating()} and {@link #onServerStopping()}
+     * instead of wiping freshly generated spawn tiles here.
      */
     public static void onServerStarting() {
-        LocalTerrainProvider.clearCache();
+        LocalTerrainProvider.resetShutdown();
     }
 
     /**
@@ -91,8 +117,18 @@ public final class TerrainDiffusionLifecycle {
      */
     public static void onWorldLoad(ServerLevel world) {
         if (world.dimension() == Level.OVERWORLD) {
+            LocalTerrainProvider.resetShutdown();
             WorldScaleManager.initializeForWorld(world);
+            LOG.info(
+                    "Loaded Overworld terrain settings: seed={}, scale={}, base_elevation_scale={} (global default={})",
+                    world.getSeed(),
+                    WorldScaleManager.getCurrentScale(),
+                    WorldScaleManager.getCurrentBaseElevationScale(),
+                    TerrainDiffusionConfig.baseElevationScale());
             LocalTerrainProvider.init(world.getSeed());
+            if (world.getChunkSource().getGenerator().getBiomeSource() instanceof TerrainDiffusionBiomeSource tdbs) {
+                ExplorerServer.setBiomeSource(tdbs);
+            }
         }
     }
 
@@ -100,6 +136,10 @@ public final class TerrainDiffusionLifecycle {
      * Called by each loader when the server is stopping.
      */
     public static void onServerStopping() {
+        LocalTerrainProvider.beginShutdown();
+        LocalTerrainProvider.clearCache();
+        WorldScaleManager.resetWorldBaseElevationScale();
+        ExplorerServer.setBiomeSource(null);
         ExplorerServer.stop();
     }
 
@@ -108,6 +148,19 @@ public final class TerrainDiffusionLifecycle {
      */
     public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("td-explore").executes(TerrainDiffusionLifecycle::executeExplore));
+        dispatcher.register(Commands.literal("td-settings").executes(TerrainDiffusionLifecycle::executeSettings));
+    }
+
+    private static int executeSettings(CommandContext<CommandSourceStack> ctx) {
+        int scale = WorldScaleManager.getCurrentScale();
+        float worldElevScale = WorldScaleManager.getCurrentBaseElevationScale();
+        double globalElevScale = TerrainDiffusionConfig.baseElevationScale();
+        String msg = String.format(
+                Locale.ROOT,
+                "Terrain Diffusion world settings: scale=%d, base_elevation_scale=%.2f (global default for new worlds: %.2f)",
+                scale, worldElevScale, globalElevScale);
+        ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+        return 1;
     }
 
     private static int executeExplore(CommandContext<CommandSourceStack> ctx) {

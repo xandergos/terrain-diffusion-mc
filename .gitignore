@@ -124,3 +124,13 @@ bin/
 .cursor/
 .vscode/
 libs/
+# Eval & test runtime artifacts
+__pycache__/
+*.pyc
+fabric/config/
+fabric/logs/
+**/.eclipse
+
+# Model caches (located in this repo when visualizations are run from root instead of Minecraft)
+fabric/terrain-diffusion-models
+neoforge/terrain-diffusion-models

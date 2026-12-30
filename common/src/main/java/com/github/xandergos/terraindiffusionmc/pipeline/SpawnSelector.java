@@ -78,6 +78,9 @@ public final class SpawnSelector {
         try {
             LocalTerrainProvider.HeightmapData data =
                     LocalTerrainProvider.getInstance().fetchHeightmap(blockZ, blockX, blockZ + 1, blockX + 1);
+            if (data == null || data.heightmap == null) {
+                return 64;
+            }
             return Math.max(HeightConverter.convertToMinecraftHeight(data.heightmap[0][0]), 64);
         } catch (Exception e) {
             LOG.error("SpawnSelector: failed to fetch heightmap at ({}, {})", blockX, blockZ, e);

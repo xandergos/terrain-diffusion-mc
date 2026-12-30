@@ -1,164 +1,149 @@
 package com.github.xandergos.terraindiffusionmc.config;
 
 import com.github.xandergos.terraindiffusionmc.platform.PlatformPaths;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Properties;
 
 public final class TerrainDiffusionConfig {
-    private static final String FILE_NAME = "terrain-diffusion-mc.properties";
-    private static final String RESOURCE_PATH = "/" + FILE_NAME;
-    private static final Properties PROPERTIES = new Properties();
+    private static final Logger LOG = LoggerFactory.getLogger(TerrainDiffusionConfig.class);
     private static final String BUILD_VARIANT = readBuildVariant();
-    private static final boolean DEFAULT_OFFLOAD_MODELS = true;
-    private static final boolean DEFAULT_VALIDATE_MODEL = true;
-    private static final int DEFAULT_EXPLORER_PORT = 19801;
-    private static final int DEFAULT_TILE_SIZE = 256;
+
+    private static volatile ConfigValues currentValues = ConfigValues.defaults();
 
     static {
-        loadDefaults();
-        Path configPath = resolveConfigPath();
-        if (configPath != null) {
-            loadOverrides(configPath);
-        }
+        reload();
     }
 
     private TerrainDiffusionConfig() {
     }
 
+    /** Returns the active immutable configuration snapshot. */
+    public static ConfigValues currentValues() {
+        return currentValues;
+    }
+
+    /**
+     * Reloads configuration from {@code config/terrain-diffusion-mc.toml}, migrating
+     * from legacy {@code terrain-diffusion-mc.properties} if present or creating the
+     * default TOML file otherwise.
+     */
+    public static synchronized void reload() {
+        Path configDir = resolveConfigDir();
+        if (configDir == null) {
+            currentValues = ConfigValues.defaults();
+            return;
+        }
+        Path tomlPath = configDir.resolve(TomlConfigIO.FILE_NAME);
+        Path legacyPath = configDir.resolve(TomlConfigIO.LEGACY_FILE_NAME);
+        try {
+            Files.createDirectories(configDir);
+            if (Files.exists(tomlPath)) {
+                currentValues = TomlConfigIO.read(tomlPath);
+            } else if (Files.exists(legacyPath)) {
+                currentValues = TomlConfigIO.migrateFromProperties(legacyPath, tomlPath);
+            } else {
+                TomlConfigIO.copyDefaultResource(tomlPath);
+                currentValues = ConfigValues.defaults();
+            }
+        } catch (IOException e) {
+            LOG.warn("Failed to load config file '{}': {}. Using defaults.", tomlPath, e.getMessage());
+            currentValues = ConfigValues.defaults();
+        }
+    }
+
+    /**
+     * Persists {@code values} to {@code config/terrain-diffusion-mc.toml} and updates
+     * the in-memory snapshot immediately.
+     */
+    public static synchronized void save(ConfigValues values) {
+        Objects.requireNonNull(values, "values");
+        currentValues = values;
+        Path configDir = resolveConfigDir();
+        if (configDir == null) {
+            return;
+        }
+        Path tomlPath = configDir.resolve(TomlConfigIO.FILE_NAME);
+        try {
+            TomlConfigIO.write(tomlPath, values);
+        } catch (IOException e) {
+            LOG.warn("Failed to write config file '{}': {}", tomlPath, e.getMessage());
+        }
+    }
+
+    /**
+     * Replaces the in-memory snapshot without writing to disk. Used by NeoForge to
+     * sync loaded/reloaded {@code ModConfigSpec} values into {@code common}.
+     */
+    public static void applySnapshot(ConfigValues values) {
+        currentValues = Objects.requireNonNull(values, "values");
+    }
+
     /** Inference device: "cpu", "gpu", or "auto" (try GPU then fall back to CPU). */
     public static String inferenceDevice() {
-        String device = readString("inference.device", "gpu");
         // On the CPU build "gpu" is meaningless (no dedicated GPU provider), so treat it as "auto":
         // tries CoreML on macOS, falls back to CPU elsewhere.
         if ("cpu".equals(BUILD_VARIANT)) {
-            return "auto";
+            return InferenceDevice.AUTO.asConfigString();
         }
-        return device;
+        return currentValues.inferenceDevice().asConfigString();
     }
 
     /** Whether to offload inactive models from VRAM between pipeline stages. */
     public static boolean offloadModels() {
-        return readBoolean("inference.offload_models", DEFAULT_OFFLOAD_MODELS);
+        return currentValues.offloadModels();
     }
 
     /** TCP port for the local terrain explorer HTTP server. */
     public static int explorerPort() {
-        return readInt("explorer.port", DEFAULT_EXPLORER_PORT);
+        return currentValues.explorerPort();
     }
 
     /** Whether to validate SHA-256 for pre-existing local model files before use. */
     public static boolean validateModel() {
-        return readBoolean("validate_model", DEFAULT_VALIDATE_MODEL);
+        return currentValues.validateModel();
     }
 
     /** Initial coarse-pixel radius for spawn land search (NxN region centered at origin). */
     public static int spawnSearchInitialSize() {
-        return readInt("spawn_search.initial_size", 16);
+        return currentValues.spawnSearchInitialSize();
     }
 
     /** Maximum coarse-pixel region size for spawn land search before giving up. */
     public static int spawnSearchMaxSize() {
-        return readInt("spawn_search.max_size", 128);
+        return currentValues.spawnSearchMaxSize();
     }
 
     /** Region side length in blocks. Must be a positive power of 2 (128, 256, 512, ...). */
     public static int tileSize() {
-        int configuredTileSize = readInt("tile_size", DEFAULT_TILE_SIZE);
-        if (configuredTileSize <= 0 || !isPowerOfTwo(configuredTileSize)) {
-            System.err.println("Invalid tile_size: " + configuredTileSize + ", using default " + DEFAULT_TILE_SIZE);
-            return DEFAULT_TILE_SIZE;
-        }
-        return configuredTileSize;
+        return currentValues.tileSize();
     }
 
-    private static void loadDefaults() {
-        boolean loadedFromResource = false;
-        try (InputStream in = TerrainDiffusionConfig.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (in != null) {
-                PROPERTIES.load(in);
-                loadedFromResource = true;
-            }
-        } catch (IOException e) {
-            System.err.println("Failed to load default config from resource: " + e.getMessage());
-        }
-
-        if (!loadedFromResource) {
-            PROPERTIES.setProperty("inference.device", "gpu");
-            PROPERTIES.setProperty("validate_model", String.valueOf(DEFAULT_VALIDATE_MODEL));
-            PROPERTIES.setProperty("tile_size", String.valueOf(DEFAULT_TILE_SIZE));
-        }
+    /** Regional base elevation scale factor in [0.1, 1.0] (1.0 = unmodified; copied into new worlds). */
+    public static double baseElevationScale() {
+        return currentValues.baseElevationScale();
     }
 
-    private static String readString(String key, String defaultValue) {
-        String value = PROPERTIES.getProperty(key);
-        return value != null ? value.trim().toLowerCase() : defaultValue;
-    }
-
-    private static Path resolveConfigPath() {
+    private static Path resolveConfigDir() {
         try {
-            return PlatformPaths.configDir().resolve(FILE_NAME);
+            return PlatformPaths.configDir();
         } catch (RuntimeException e) {
-            System.err.println("Loader config directory unavailable: " + e.getMessage());
+            LOG.warn("Loader config directory unavailable: {}", e.getMessage());
             return null;
         }
     }
 
-    private static void loadOverrides(Path configPath) {
-        try {
-            Files.createDirectories(configPath.getParent());
-            if (Files.exists(configPath)) {
-                try (InputStream in = Files.newInputStream(configPath)) {
-                    Properties overrides = new Properties();
-                    overrides.load(in);
-                    PROPERTIES.putAll(overrides);
-                }
-            } else {
-                writeConfig(configPath);
-            }
-        } catch (IOException e) {
-            System.err.println("Failed to read config file: " + e.getMessage());
-        }
-    }
-
-    private static void writeConfig(Path configPath) {
-        try (InputStream defaultConfigInputStream = TerrainDiffusionConfig.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (defaultConfigInputStream != null) {
-                Files.copy(defaultConfigInputStream, configPath);
-                return;
-            }
-            System.err.println("Default config resource not found: " + RESOURCE_PATH);
-        } catch (IOException e) {
-            System.err.println("Failed to copy default config resource: " + e.getMessage());
-        }
-    }
-
-    private static boolean readBoolean(String key, boolean defaultValue) {
-        String value = PROPERTIES.getProperty(key);
-        return value != null ? Boolean.parseBoolean(value.trim()) : defaultValue;
-    }
-
-    private static int readInt(String key, int defaultValue) {
-        String value = PROPERTIES.getProperty(key);
-        if (value == null) return defaultValue;
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            System.err.println("Invalid int for " + key + ": " + value + ", using default " + defaultValue);
-            return defaultValue;
-        }
-    }
-
-    private static boolean isPowerOfTwo(int value) {
-        return (value & (value - 1)) == 0;
-    }
-
     private static String readBuildVariant() {
         try (InputStream in = TerrainDiffusionConfig.class.getResourceAsStream("/build-variant.properties")) {
-            if (in == null) return "unknown";
+            if (in == null) {
+                return "unknown";
+            }
             Properties props = new Properties();
             props.load(in);
             return props.getProperty("build.variant", "unknown");
@@ -166,5 +151,4 @@ public final class TerrainDiffusionConfig {
             return "unknown";
         }
     }
-
 }

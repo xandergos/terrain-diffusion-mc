@@ -1,0 +1,43 @@
+# Terrain Diffusion MC configuration
+
+# Validate SHA-256 for pre-existing files in .minecraft/terrain-diffusion-models.
+# Set to false to allow custom user-provided models/config without hash checks.
+# Requires game restart.
+validate_model = true
+
+# Terrain generation region side length in blocks. Must be a positive power of 2.
+# Examples: 128, 256, 512, 1024.
+# Use larger values to generate in larger batches (more chunks per second).
+# Use smaller values to generate in smaller batches (most responsive).
+# Requires game restart.
+tile_size = 256
+
+[inference]
+# Inference device: "cpu", "gpu", or "auto" (try GPU first then fall back to CPU).
+# Ignored for the CPU build (always treated as "auto").
+# Requires game restart.
+device = "gpu"
+
+# Offload inactive models from VRAM so only one model occupies the GPU at a time.
+# Keeps peak VRAM to 1.5-2 GB. Set to false if you have ~2.5+ GB of free VRAM for
+# slightly faster generation (avoids reloading sessions between pipeline stages).
+# Requires game restart.
+offload_models = true
+
+[explorer]
+# Port for the local terrain explorer web UI (started with /td-explore command).
+# Takes effect next time /td-explore starts.
+port = 19801
+
+[spawn_search]
+# Coarse-pixel region sizes for land detection near (0, 0).
+# Starts at initial_size x initial_size, expands by 8 each iteration up to max_size x max_size.
+initial_size = 16
+max_size = 128
+
+[terrain]
+# Regional base elevation scale factor (0.1 to 1.0, default 1.0 = unmodified).
+# Lower values pull down broad mountain foothill aprons while keeping local peak relief.
+# Copied into each newly created world's save data without restarting Minecraft.
+# Changing this value later does not alter existing saves; run /td-settings in-game to inspect a world's stored value.
+base_elevation_scale = 1.0

@@ -63,6 +63,17 @@ fabricApi {
     }
 }
 
+repositories {
+    maven {
+        name = 'Terraformers'
+        url = 'https://maven.terraformersmc.com/releases/'
+    }
+    maven {
+        name = 'Shedaniel'
+        url = 'https://maven.shedaniel.me/'
+    }
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings loom.layered {
@@ -71,6 +82,22 @@ dependencies {
     }
     modImplementation "net.fabricmc:fabric-loader:${project.fabric_loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    implementation "com.electronwill.night-config:core:${project.night_config_version}"
+    implementation "com.electronwill.night-config:toml:${project.night_config_version}"
+    include "com.electronwill.night-config:core:${project.night_config_version}"
+    include "com.electronwill.night-config:toml:${project.night_config_version}"
+    // Optional compile-only UI integrations: zero runtime dependencies required.
+    modCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+    modCompileOnly("me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}") {
+        exclude(group: 'net.fabricmc.fabric-api')
+    }
+    testImplementation "net.fabricmc:fabric-loader-junit:${project.fabric_loader_version}"
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    systemProperty 'terraindiffusion.skipModelInit', 'true'
+    maxHeapSize = '4g'
 }
 
 processResources {
@@ -119,6 +146,24 @@ tasks.register('pipelineTest', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.github.xandergos.terraindiffusionmc.pipeline.PipelineTest'
     jvmArgs '-Xmx8g'
+}
+
+tasks.register('runExplorer', JavaExec) {
+    group = 'terrain diffusion'
+    description = 'Runs the standalone Terrain Diffusion web explorer without starting Minecraft.'
+    dependsOn compileJava, processResources
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.github.xandergos.terraindiffusionmc.explorer.StandaloneExplorerMain'
+    jvmArgs '-Xmx8g', '-Djava.awt.headless=true'
+}
+
+tasks.register('coarseHistogram', JavaExec) {
+    group = 'terrain diffusion'
+    description = 'Generates coarse-map elevation histograms (SVG, PNG, CSV, JSON) from the terminal.'
+    dependsOn compileJava, processResources
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.github.xandergos.terraindiffusionmc.explorer.CoarseHistogramCli'
+    jvmArgs '-Xmx4g', '-Djava.awt.headless=true'
 }
 
 // Implement mcgradleconventions loader attribute
